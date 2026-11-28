@@ -286,9 +286,9 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
                         startMinute = 0,
                         endHour = slot.endHour,
                         endMinute = 0,
-                        daysOfWeekCsv = "1,2,3,4,5,6,7",
-                        targetPackagesCsv = "",
-                        isEnabled = true
+                        daysOfWeekMask = 127,
+                        isEnabled = true,
+                        targetPackagesCsv = ""
                     )
                 )
             }
