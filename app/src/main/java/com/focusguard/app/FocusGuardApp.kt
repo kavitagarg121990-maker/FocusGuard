@@ -4,10 +4,13 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
+import com.focusguard.app.audio.FocusSfxPlayer
+import com.focusguard.app.audio.GuardyVoiceEngine
 import com.focusguard.app.data.local.FocusGuardDatabase
 import com.focusguard.app.data.repository.AppBlockingRepository
 import com.focusguard.app.data.repository.FocusSessionRepository
 import com.focusguard.app.data.repository.PreferencesRepository
+import com.focusguard.app.data.repository.StudyPresenceRepository
 import com.focusguard.app.data.repository.UsageStatsRepository
 import com.focusguard.app.service.AppBlockerForegroundService
 import com.focusguard.app.service.FocusTimerService
@@ -21,6 +24,18 @@ class FocusGuardApp : Application() {
 
     val preferencesRepository: PreferencesRepository by lazy {
         PreferencesRepository(this)
+    }
+
+    val studyPresenceRepository: StudyPresenceRepository by lazy {
+        StudyPresenceRepository(preferencesRepository)
+    }
+
+    val sfxPlayer: FocusSfxPlayer by lazy {
+        FocusSfxPlayer(this)
+    }
+
+    val voiceEngine: GuardyVoiceEngine by lazy {
+        GuardyVoiceEngine(this)
     }
 
     val appBlockingRepository: AppBlockingRepository by lazy {

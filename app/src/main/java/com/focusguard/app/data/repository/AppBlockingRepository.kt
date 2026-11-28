@@ -112,18 +112,6 @@ class AppBlockingRepository(
         appName: String,
         limitMinutes: Int?
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        val isPremium = preferencesRepository.isPremium.first()
-        if (limitMinutes != null && !isPremium) {
-            val count = appRuleDao.countLimitedApps()
-            val existing = appRuleDao.getRuleForPackage(packageName)
-            // If already at 1 or more and not updating the existing limited app
-            if (count >= 1 && (existing?.dailyLimitMinutes == null)) {
-                return@withContext Result.failure(
-                    IllegalStateException("Free tier allows 1 app daily limit. Upgrade to Premium for unlimited app limits.")
-                )
-            }
-        }
-
         val existing = appRuleDao.getRuleForPackage(packageName)
         if (existing == null) {
             appRuleDao.upsertRule(
@@ -144,15 +132,6 @@ class AppBlockingRepository(
     }
 
     suspend fun addBlockSchedule(schedule: BlockScheduleEntity): Result<Long> = withContext(Dispatchers.IO) {
-        val isPremium = preferencesRepository.isPremium.first()
-        if (!isPremium) {
-            val currentCount = blockScheduleDao.countSchedules()
-            if (currentCount >= 1) {
-                return@withContext Result.failure(
-                    IllegalStateException("Free tier includes 1 active schedule. Unlock Premium for unlimited recurring schedules.")
-                )
-            }
-        }
         val id = blockScheduleDao.insertSchedule(schedule)
         Result.success(id)
     }
@@ -210,5 +189,23 @@ class AppBlockingRepository(
         }
 
         false to null
+    }
+
+    suspend fun getActiveScheduleReasonForPackage(packageName: String): String? = withContext(Dispatchers.IO) {
+        val activeSchedules = blockScheduleDao.getActiveSchedulesSync()
+        if (activeSchedules.isEmpty()) return@withContext null
+        val cal = Calendar.getInstance()
+        val dayOfWeek = cal.get(Calendar.DAY_OF_WEEK)
+        val hour = cal.get(Calendar.HOUR_OF_DAY)
+        val minute = cal.get(Calendar.MINUTE)
+        for (schedule in activeSchedules) {
+            if (schedule.matchesTime(dayOfWeek, hour, minute)) {
+                val targets = schedule.targetPackagesCsv
+                if (targets.isBlank() || targets.split(",").any { it.trim() == packageName }) {
+                    return@withContext "Schedule: ${schedule.title}"
+                }
+            }
+        }
+        null
     }
 }

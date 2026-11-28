@@ -27,7 +27,6 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -47,6 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.focusguard.app.data.model.FocusSoundType
 import com.focusguard.app.ui.components.AuroraSessionBackground
+import com.focusguard.app.ui.components.ExamStudyAnimationCanvas
 import com.focusguard.app.ui.components.GuardyMascotHead
 import com.focusguard.app.ui.theme.CardDark
 import com.focusguard.app.ui.theme.GuardGold
@@ -70,12 +71,19 @@ fun ActiveFocusSessionScreen(
     viewModel: FocusViewModel = viewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val isSpeaking by viewModel.isVoiceSpeaking.collectAsState()
+    val speechPulse by viewModel.speechPulse.collectAsState()
     var showTagMenu by remember { mutableStateOf(false) }
     var showOptionsSheet by remember { mutableStateOf(false) }
 
+    val isStrictLocked = uiState.isUltraFocus && uiState.ultraStrictMode && uiState.isRunning
+
     BackHandler {
-        // Minimize back to dashboard while timer keeps running in FocusTimerService
-        onExitSession()
+        if (!isStrictLocked) {
+            onExitSession()
+        } else {
+            viewModel.speakEncouragement("Strict Mode is active! Stay locked in until your timer finishes.")
+        }
     }
 
     val totalSec = if (uiState.timerMode == FocusTimerMode.STOPWATCH) {
@@ -85,17 +93,30 @@ fun ActiveFocusSessionScreen(
     }
     val timeText = "%02d:%02d".format(totalSec / 60, totalSec % 60)
 
-    val tags = listOf("Untagged", "Study", "Deep Work", "Exam Prep", "Coding", "Reading")
-    val quotes = remember {
+    val tags = listOf("Untagged", "Study", "Deep Work", "Exam Prep", "Coding", "Revision")
+    val examProfile = uiState.examProfile
+    val quotes = remember(examProfile.id) {
         listOf(
-            "Today’s focus session is going to be\namazing. Let’s do this!",
-            "Stay locked in. Every minute builds\nyour future.",
-            "Ignore the noise — Guardy is keeping\ndistractions away."
+            "${examProfile.shortTitle}: ${examProfile.studySceneLabel}. Keep going!",
+            "Stay locked in. Every focused minute moves you ahead of the crowd.",
+            "Ignore the noise — Guardy is keeping distractions locked away."
         )
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
         AuroraSessionBackground(modifier = Modifier.fillMaxSize())
+
+        // Exam-specific animated student studying scene blended smoothly into the Aurora sky
+        ExamStudyAnimationCanvas(
+            animType = examProfile.animType,
+            isActiveFocus = uiState.isRunning && !uiState.isPaused,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(210.dp)
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 175.dp)
+                .alpha(0.55f)
+        )
 
         Column(
             modifier = Modifier
@@ -106,7 +127,7 @@ fun ActiveFocusSessionScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // 1. Top Group Pill
+            // 1. Top Live Community & Group Pill ("3.8k+ focusing")
             Surface(
                 shape = RoundedCornerShape(50),
                 color = Color(0x660B1E14),
@@ -117,23 +138,16 @@ fun ActiveFocusSessionScreen(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = Color(0xFF283A2F),
-                        modifier = Modifier.size(26.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.Person,
-                                contentDescription = null,
-                                tint = Color(0xFF9FB8A9),
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(GuardGreen)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = uiState.activeGroupName ?: "Create group with friends!",
+                        text = uiState.activeGroupName?.let { "$it • ${uiState.livePresenceLabel}" }
+                            ?: uiState.livePresenceLabel,
                         color = Color.White,
                         fontWeight = FontWeight.Medium,
                         fontSize = 14.sp
@@ -224,12 +238,22 @@ fun ActiveFocusSessionScreen(
 
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = Color(0x44FFFFFF),
-                        modifier = Modifier.clickable { viewModel.togglePause() }
+                        color = if (isStrictLocked) Color(0x44FFD02F) else Color(0x44FFFFFF),
+                        modifier = Modifier.clickable {
+                            if (!isStrictLocked) {
+                                viewModel.togglePause()
+                            } else {
+                                viewModel.speakEncouragement("Strict Mode is active! Stay focused.")
+                            }
+                        }
                     ) {
                         Text(
-                            text = if (uiState.isPaused) "Resume" else "Take a break",
-                            color = Color.White,
+                            text = when {
+                                isStrictLocked -> "Strict Lock"
+                                uiState.isPaused -> "Resume"
+                                else -> "Take a break"
+                            },
+                            color = if (isStrictLocked) GuardGold else Color.White,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
@@ -246,22 +270,22 @@ fun ActiveFocusSessionScreen(
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = Color(0x880B1C12),
-                    modifier = Modifier.fillMaxWidth(0.9f)
+                    modifier = Modifier.fillMaxWidth(0.92f)
                 ) {
                     Text(
                         text = quotes[(uiState.completedSessionsCount) % quotes.size],
                         color = Color.White,
-                        fontSize = 15.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
                         textAlign = TextAlign.Center,
-                        lineHeight = 22.sp,
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)
+                        lineHeight = 20.sp,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                     )
                 }
 
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
-                // Menu / Mascot / Gold Lock Row
+                // Menu / Voice-Reactive Guardy / Gold Lock Row
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -287,12 +311,20 @@ fun ActiveFocusSessionScreen(
 
                     Box(
                         modifier = Modifier
-                            .size(60.dp)
+                            .size(64.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF102016)),
+                            .background(Color(0xFF102016))
+                            .clickable {
+                                viewModel.speakEncouragement("Stay focused! You are crushing your ${examProfile.shortTitle} prep.")
+                            },
                         contentAlignment = Alignment.Center
                     ) {
-                        GuardyMascotHead(modifier = Modifier.size(54.dp), showHalo = false)
+                        GuardyMascotHead(
+                            modifier = Modifier.size(58.dp),
+                            showHalo = true,
+                            isSpeaking = isSpeaking,
+                            speechPulse = speechPulse
+                        )
                     }
 
                     Surface(
@@ -301,7 +333,9 @@ fun ActiveFocusSessionScreen(
                         border = BorderStroke(1.dp, GuardGold.copy(alpha = 0.7f)),
                         modifier = Modifier
                             .size(50.dp)
-                            .clickable { viewModel.toggleUltraFocus() }
+                            .clickable {
+                                if (!isStrictLocked) viewModel.toggleUltraFocus()
+                            }
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
@@ -314,9 +348,27 @@ fun ActiveFocusSessionScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
-                if (uiState.isPaused) {
+                if (isStrictLocked) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color(0x772E2507),
+                        border = BorderStroke(1.dp, GuardGold.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "Ultra Focus Locked • $timeText left",
+                                color = GuardGold,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp
+                            )
+                        }
+                    }
+                } else if (uiState.isPaused) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -453,19 +505,21 @@ fun ActiveFocusSessionScreen(
                     ) {
                         Text("+5 mins", color = Color.White, fontWeight = FontWeight.Bold)
                     }
-                    Button(
-                        onClick = {
-                            showOptionsSheet = false
-                            viewModel.finishAndBankTime()
-                            onExitSession()
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E1616)),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                    ) {
-                        Text("Finish Session", color = Color(0xFFFF8A8A), fontWeight = FontWeight.Bold)
+                    if (!isStrictLocked) {
+                        Button(
+                            onClick = {
+                                showOptionsSheet = false
+                                viewModel.finishAndBankTime()
+                                onExitSession()
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E1616)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                        ) {
+                            Text("Finish Session", color = Color(0xFFFF8A8A), fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }

@@ -12,6 +12,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.focusguard.app.FocusGuardApp
+import com.focusguard.app.service.PermissionHelper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,12 +27,18 @@ data class SettingsUiState(
     val isPremium: Boolean = true,
     val hapticsEnabled: Boolean = true,
     val soundChimeEnabled: Boolean = true,
+    val voiceEnabled: Boolean = true,
+    val floatingOverlayEnabled: Boolean = true,
+    val ytStudyKeywords: List<String> = emptyList(),
+    val cloudPresenceEndpoint: String = "",
     val pomodoroWorkMinutes: Int = 25,
     val pomodoroBreakMinutes: Int = 5,
     val isAccessibilityGranted: Boolean = false,
     val isUsageStatsGranted: Boolean = false,
     val isOverlayGranted: Boolean = false,
     val isNotificationGranted: Boolean = false,
+    val isNotificationListenerGranted: Boolean = false,
+    val isBatteryIgnored: Boolean = false,
     val whitelistPackages: Set<String> = emptySet()
 )
 
@@ -49,43 +56,17 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun checkPermissions() {
-        val context = getApplication<Application>()
-
-        // 1. Accessibility Service
-        val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
-        val accessibilityOk = am?.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
-            ?.any { it.resolveInfo?.serviceInfo?.packageName == context.packageName } ?: false
-
-        // 2. Usage Stats
-        val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager
-        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            appOps?.unsafeCheckOpNoThrow(
-                AppOpsManager.OPSTR_GET_USAGE_STATS,
-                Process.myUid(),
-                context.packageName
-            )
-        } else {
-            @Suppress("DEPRECATION")
-            appOps?.checkOpNoThrow(
-                AppOpsManager.OPSTR_GET_USAGE_STATS,
-                Process.myUid(),
-                context.packageName
-            )
-        }
-        val usageOk = mode == AppOpsManager.MODE_ALLOWED
-
-        // 3. Overlay
-        val overlayOk = Settings.canDrawOverlays(context)
-
-        // 4. Notifications
-        val notifOk = NotificationManagerCompat.from(context).areNotificationsEnabled()
+        val status = PermissionHelper.checkAll(app)
+        val notifOk = NotificationManagerCompat.from(app).areNotificationsEnabled()
 
         _uiState.update {
             it.copy(
-                isAccessibilityGranted = accessibilityOk,
-                isUsageStatsGranted = usageOk,
-                isOverlayGranted = overlayOk,
-                isNotificationGranted = notifOk
+                isAccessibilityGranted = status.isAccessibilityEnabled,
+                isUsageStatsGranted = status.hasUsageAccess,
+                isOverlayGranted = status.canDrawOverlays,
+                isNotificationGranted = notifOk,
+                isNotificationListenerGranted = status.isNotificationListenerEnabled,
+                isBatteryIgnored = status.isBatteryIgnored
             )
         }
     }
@@ -144,6 +125,31 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 _uiState.update { it.copy(whitelistPackages = list) }
             }
         }
+
+        viewModelScope.launch {
+            prefsRepo.voiceEnabled.collect { enabled ->
+                app.voiceEngine.isVoiceEnabled = enabled
+                _uiState.update { it.copy(voiceEnabled = enabled) }
+            }
+        }
+
+        viewModelScope.launch {
+            prefsRepo.floatingOverlayEnabled.collect { enabled ->
+                _uiState.update { it.copy(floatingOverlayEnabled = enabled) }
+            }
+        }
+
+        viewModelScope.launch {
+            prefsRepo.youTubeStudyKeywords.collect { kw ->
+                _uiState.update { it.copy(ytStudyKeywords = kw) }
+            }
+        }
+
+        viewModelScope.launch {
+            prefsRepo.cloudPresenceEndpoint.collect { ep ->
+                _uiState.update { it.copy(cloudPresenceEndpoint = ep) }
+            }
+        }
     }
 
     fun setDailyGoalMinutes(minutes: Int) {
@@ -186,5 +192,27 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             prefsRepo.setStrictMode(enabled)
         }
+    }
+
+    fun setVoiceEnabled(enabled: Boolean) {
+        app.voiceEngine.isVoiceEnabled = enabled
+        if (!enabled) app.voiceEngine.stop()
+        viewModelScope.launch { prefsRepo.setVoiceEnabled(enabled) }
+    }
+
+    fun setFloatingOverlayEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setFloatingOverlayEnabled(enabled) }
+    }
+
+    fun addYouTubeStudyKeyword(keyword: String) {
+        viewModelScope.launch { prefsRepo.addYouTubeStudyKeyword(keyword) }
+    }
+
+    fun removeYouTubeStudyKeyword(keyword: String) {
+        viewModelScope.launch { prefsRepo.removeYouTubeStudyKeyword(keyword) }
+    }
+
+    fun setCloudPresenceEndpoint(url: String) {
+        viewModelScope.launch { prefsRepo.setCloudPresenceEndpoint(url) }
     }
 }

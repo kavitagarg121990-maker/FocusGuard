@@ -12,10 +12,12 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import com.focusguard.app.FocusGuardApp
 import com.focusguard.app.MainActivity
 import com.focusguard.app.R
+import com.focusguard.app.data.repository.SpecialAppMode
 import com.focusguard.app.ui.overlay.BlockOverlayActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,25 +25,27 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Foreground monitoring service running an active notification.
- * Performs periodic foreground-app polling and enforces daily limits and recurring schedules.
+ * Foreground monitoring watchdog service.
+ * Complements FocusAccessibilityService by enforcing daily limits, recurring schedules,
+ * and fallback foreground-app blocking even if OEM battery savers throttle accessibility events.
  */
 class AppBlockerForegroundService : Service() {
 
     private val serviceScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private var monitorJob: Job? = null
-    private var lastForegroundPackage: String? = null
-    private val isOverlayShowing = AtomicBoolean(false)
+    private var lastTodayAppsRefreshMs = 0L
+    private var cachedTodayMinutes: Map<String, Pair<String, Long>> = emptyMap()
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
         startForegroundServiceWithNotification()
+        FocusTimerManager.restoreIfNeeded(this)
         startMonitoringLoop()
     }
 
@@ -50,7 +54,7 @@ class AppBlockerForegroundService : Service() {
     }
 
     private fun startForegroundServiceWithNotification() {
-        val notification = buildServiceNotification("FocusGuard is guarding your time", "Distraction blocking active")
+        val notification = buildServiceNotification("FocusGuard Shield Active", "Blocking distractions on-device")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
                 NOTIFICATION_ID,
@@ -68,41 +72,51 @@ class AppBlockerForegroundService : Service() {
             val app = application as? FocusGuardApp ?: return@launch
             val blockingRepo = app.appBlockingRepository
             val usageRepo = app.usageStatsRepository
+            val prefs = app.preferencesRepository
             val usageStatsManager = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
 
             while (isActive) {
                 try {
                     val currentForegroundPkg = getForegroundPackage(usageStatsManager)
-                    if (currentForegroundPkg != null && currentForegroundPkg != packageName) {
-                        if (currentForegroundPkg != lastForegroundPackage) {
-                            lastForegroundPackage = currentForegroundPkg
-
-                            // Check usage time today for this app
+                    if (currentForegroundPkg != null &&
+                        currentForegroundPkg != packageName &&
+                        !BlockCooldownTracker.isOverlayCurrentlyVisible &&
+                        !BlockCooldownTracker.isTemporarilyUnlocked(currentForegroundPkg)
+                    ) {
+                        val now = System.currentTimeMillis()
+                        if (now - lastTodayAppsRefreshMs > 12_000L) {
+                            lastTodayAppsRefreshMs = now
                             val todayApps = usageRepo.getTodayAppUsageList()
-                            val appUsage = todayApps.find { it.packageName == currentForegroundPkg }
-                            val todayMinutes = appUsage?.totalMinutes ?: 0L
+                            cachedTodayMinutes = todayApps.associate { it.packageName to (it.appName to it.totalMinutes) }
+                        }
 
+                        val (cachedName, todayMinutes) = cachedTodayMinutes[currentForegroundPkg]
+                            ?: (currentForegroundPkg.substringAfterLast('.') to 0L)
+
+                        // Skip full-block override if YouTube is in Study Mode (Accessibility handles Study Mode/Shorts)
+                        val ytMode = prefs.youTubeMode.first()
+                        val skipYouTubeFullBlock = (currentForegroundPkg == "com.google.android.youtube" && ytMode != SpecialAppMode.BLOCK)
+
+                        if (!skipYouTubeFullBlock) {
                             val (isBlocked, reason) = blockingRepo.isPackageBlockedNow(
                                 currentForegroundPkg,
                                 todayMinutes
                             )
-
-                            if (isBlocked && !isOverlayShowing.get()) {
-                                isOverlayShowing.set(true)
+                            if (isBlocked && BlockCooldownTracker.tryAcquireBlockSlot("app_$currentForegroundPkg", 1800L)) {
                                 usageRepo.recordBlockEvent(currentForegroundPkg)
-
-                                val appName = appUsage?.appName ?: currentForegroundPkg.substringAfterLast('.')
-                                launchBlockOverlay(currentForegroundPkg, appName, reason ?: "App is blocked by FocusGuard")
-
-                                delay(2000)
-                                isOverlayShowing.set(false)
+                                if (Settings.canDrawOverlays(this@AppBlockerForegroundService)) {
+                                    launchBlockOverlay(
+                                        pkg = currentForegroundPkg,
+                                        name = cachedName,
+                                        reason = reason ?: "$cachedName is blocked by FocusGuard"
+                                    )
+                                }
                             }
                         }
                     }
-                } catch (e: Exception) {
-                    // Fail-safe: do not crash the service on any device-specific exception
+                } catch (_: Exception) {
                 }
-                delay(1200) // Poll every 1.2s
+                delay(1000)
             }
         }
     }
@@ -110,7 +124,7 @@ class AppBlockerForegroundService : Service() {
     private fun getForegroundPackage(usageStatsManager: UsageStatsManager?): String? {
         if (usageStatsManager == null) return null
         val now = System.currentTimeMillis()
-        val events = usageStatsManager.queryEvents(now - 3000, now)
+        val events = usageStatsManager.queryEvents(now - 3500, now)
         val event = UsageEvents.Event()
         var lastPkg: String? = null
 
@@ -128,13 +142,15 @@ class AppBlockerForegroundService : Service() {
     private fun launchBlockOverlay(pkg: String, name: String, reason: String) {
         val intent = Intent(this, BlockOverlayActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                    Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
             putExtra(BlockOverlayActivity.EXTRA_PACKAGE_NAME, pkg)
             putExtra(BlockOverlayActivity.EXTRA_APP_NAME, name)
             putExtra(BlockOverlayActivity.EXTRA_BLOCK_REASON, reason)
+            putExtra(BlockOverlayActivity.EXTRA_IS_YOUTUBE, pkg == "com.google.android.youtube")
         }
-        startActivity(intent)
+        runCatching { startActivity(intent) }
     }
 
     private fun createNotificationChannel() {
@@ -148,7 +164,7 @@ class AppBlockerForegroundService : Service() {
                 setShowBadge(false)
             }
             val manager = getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(channel)
+            manager?.createNotificationChannel(channel)
         }
     }
 
@@ -163,12 +179,14 @@ class AppBlockerForegroundService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(title)
             .setContentText(content)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentIntent(pendingIntent)
+            .setSmallIcon(R.mipmap.ic_launcher)
             .setOngoing(true)
+            .setContentIntent(pendingIntent)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
     }
+
+    override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
         super.onDestroy()
@@ -176,23 +194,21 @@ class AppBlockerForegroundService : Service() {
         serviceScope.cancel()
     }
 
-    override fun onBind(intent: Intent?): IBinder? = null
-
     companion object {
-        const val CHANNEL_ID = "focusguard_monitor_channel"
-        private const val NOTIFICATION_ID = 1001
+        const val CHANNEL_ID = "focusguard_blocker_channel"
+        const val NOTIFICATION_ID = 1001
 
         fun start(context: Context) {
             val intent = Intent(context, AppBlockerForegroundService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            } catch (_: Exception) {
+                runCatching { context.startService(intent) }
             }
-        }
-
-        fun stop(context: Context) {
-            context.stopService(Intent(context, AppBlockerForegroundService::class.java))
         }
     }
 }

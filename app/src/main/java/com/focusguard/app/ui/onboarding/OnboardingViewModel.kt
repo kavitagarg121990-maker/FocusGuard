@@ -1,52 +1,85 @@
 package com.focusguard.app.ui.onboarding
 
-import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Application
-import android.content.Context
-import android.view.accessibility.AccessibilityManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.focusguard.app.FocusGuardApp
-import com.focusguard.app.service.FocusAccessibilityService
+import com.focusguard.app.audio.FocusSfx
+import com.focusguard.app.data.local.entity.BlockScheduleEntity
+import com.focusguard.app.data.model.ExamCatalog
+import com.focusguard.app.data.model.ExamProfile
+import com.focusguard.app.service.GuardPermissionsStatus
+import com.focusguard.app.service.PermissionHelper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+enum class ScheduleSlot(
+    val title: String,
+    val subtitle: String,
+    val startHour: Int,
+    val endHour: Int,
+    val emoji: String
+) {
+    MORNING("Morning Study", "6 AM - 8 AM", 6, 8, "🌅"),
+    AFTERNOON("Afternoon Study", "2 PM - 4 PM", 14, 16, "☀️"),
+    EVENING("Evening Study", "6 PM - 8 PM", 18, 20, "🌇"),
+    NIGHT("Night Study", "8 PM - 10 PM", 20, 22, "🌙")
+}
+
 data class OnboardingUiState(
-    val step: Int = 0, // 0: Intro, 1: Exam Y/N, 2: Exam Pick, 3: Study Freq, 4: Scroll Habit, 5: Climb, 6: Stat, 7: Shield Story, 8: Profile & Permissions
+    val step: Int = 0,
+    val subStep: Int = 0,
+    val voiceEnabled: Boolean = true,
+    val heardFrom: String = "",
     val isPreparingExam: Boolean? = null,
     val selectedExam: String = "",
     val examSearchQuery: String = "",
     val studyFrequency: String = "",
-    val scrollHabit: String = "",
+    val biggestDistraction: String = "",
+    val selectedProblems: Set<String> = emptySet(),
+    val screenTimeHours: Int = 6,
+    val screenTimeLabel: String = "",
+    val remembersWatched: String = "",
+    val dailyGoalHours: Int = 6,
+    val selectedScheduleSlot: ScheduleSlot? = null,
     val userName: String = "",
-    val dailyGoalHours: Int = 4,
-    val hasUsageAccess: Boolean = false,
-    val hasAccessibilityAccess: Boolean = false
-)
+    val permissions: GuardPermissionsStatus = GuardPermissionsStatus()
+) {
+    val examProfile: ExamProfile
+        get() = ExamCatalog.resolve(selectedExam, isPreparingExam != false)
+
+    val lostMonthsPerYear: Float
+        get() = ((screenTimeHours / 24f) * 12f).let {
+            kotlin.math.round(it * 10f) / 10f
+        }.coerceAtLeast(1.0f)
+}
 
 class OnboardingViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as FocusGuardApp
-    private val usageRepo = app.usageStatsRepository
     private val prefsRepo = app.preferencesRepository
+    private val blockingRepo = app.appBlockingRepository
 
     private val _uiState = MutableStateFlow(OnboardingUiState())
     val uiState: StateFlow<OnboardingUiState> = _uiState.asStateFlow()
 
-    val availableExams = listOf(
-        "UPSC",
-        "NEET",
-        "IIT JEE",
-        "Class 10",
-        "Class 11",
-        "Class 12",
-        "Banking & SSC",
-        "GATE / CAT",
-        "College / Coding"
+    val isVoiceSpeaking = app.voiceEngine.isSpeaking
+    val speechPulse = app.voiceEngine.speechPulse
+
+    val heardFromOptions = listOf(
+        "Friends / Family",
+        "ChatGPT",
+        "Play Store",
+        "Reddit",
+        "Instagram / Facebook",
+        "YouTube",
+        "Other"
     )
+
+    val availableExams = ExamCatalog.allExams.map { it.displayName }
 
     val studyFrequencies = listOf(
         "Rarely",
@@ -56,11 +89,28 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
         "During exam time"
     )
 
-    val scrollHabits = listOf(
-        "In bed after waking up",
-        "During study breaks",
-        "Late at night",
-        "All day"
+    val distractionOptions = listOf(
+        "Shorts and reels",
+        "YouTube videos",
+        "Texting",
+        "Mobile games",
+        "Notifications"
+    )
+
+    val problemOptions = listOf(
+        "Unable to score more in exams",
+        "Wasting my important time",
+        "Weakening my focus",
+        "Lack of sleep",
+        "Lack of energy"
+    )
+
+    val screenTimeOptions = listOf(
+        "Under 3 hours" to 2,
+        "3-6 hours" to 4,
+        "6-9 hours" to 7,
+        "9-12 hours" to 9,
+        "12+ hours" to 12
     )
 
     init {
@@ -68,21 +118,40 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun checkPermissions() {
-        val hasUsage = usageRepo.hasUsageStatsPermission()
-        val hasAccessibility = isAccessibilityServiceEnabled()
-        _uiState.update {
-            it.copy(
-                hasUsageAccess = hasUsage,
-                hasAccessibilityAccess = hasAccessibility
-            )
+        val status = PermissionHelper.checkAll(app)
+        _uiState.update { it.copy(permissions = status) }
+    }
+
+    fun toggleVoice() {
+        val next = !_uiState.value.voiceEnabled
+        app.voiceEngine.isVoiceEnabled = next
+        if (!next) app.voiceEngine.stop()
+        _uiState.update { it.copy(voiceEnabled = next) }
+        viewModelScope.launch { prefsRepo.setVoiceEnabled(next) }
+    }
+
+    fun speakLine(text: String, clipId: String? = null) {
+        if (_uiState.value.voiceEnabled) {
+            app.voiceEngine.speak(text, clipId)
         }
     }
 
+    fun playSfx(sfx: FocusSfx) {
+        app.sfxPlayer.play(sfx)
+    }
+
+    fun setHeardFrom(source: String) {
+        playSfx(FocusSfx.POP)
+        _uiState.update { it.copy(heardFrom = source) }
+    }
+
     fun setPreparingExam(preparing: Boolean) {
+        playSfx(FocusSfx.POP)
         _uiState.update { it.copy(isPreparingExam = preparing) }
     }
 
     fun setSelectedExam(exam: String) {
+        playSfx(FocusSfx.POP)
         _uiState.update { it.copy(selectedExam = exam) }
     }
 
@@ -91,11 +160,42 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun setStudyFrequency(freq: String) {
+        playSfx(FocusSfx.POP)
         _uiState.update { it.copy(studyFrequency = freq) }
     }
 
-    fun setScrollHabit(habit: String) {
-        _uiState.update { it.copy(scrollHabit = habit) }
+    fun setBiggestDistraction(distraction: String) {
+        playSfx(FocusSfx.POP)
+        _uiState.update { it.copy(biggestDistraction = distraction) }
+    }
+
+    fun toggleProblem(problem: String) {
+        playSfx(FocusSfx.POP)
+        _uiState.update { state ->
+            val updated = state.selectedProblems.toMutableSet()
+            if (updated.contains(problem)) updated.remove(problem) else updated.add(problem)
+            state.copy(selectedProblems = updated)
+        }
+    }
+
+    fun setScreenTime(label: String, hours: Int) {
+        playSfx(FocusSfx.POP)
+        _uiState.update { it.copy(screenTimeLabel = label, screenTimeHours = hours) }
+    }
+
+    fun setRemembersWatched(answer: String) {
+        playSfx(FocusSfx.POP)
+        _uiState.update { it.copy(remembersWatched = answer) }
+    }
+
+    fun setDailyGoalHours(hours: Int) {
+        playSfx(FocusSfx.POP)
+        _uiState.update { it.copy(dailyGoalHours = hours) }
+    }
+
+    fun setScheduleSlot(slot: ScheduleSlot) {
+        playSfx(FocusSfx.POP)
+        _uiState.update { it.copy(selectedScheduleSlot = slot) }
     }
 
     fun updateName(name: String) {
@@ -103,64 +203,103 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun nextStep() {
-        val current = _uiState.value
-        val next = when (current.step) {
-            1 -> if (current.isPreparingExam == false) 3 else 2
-            else -> (current.step + 1).coerceAtMost(8)
+        val cur = _uiState.value
+        when (cur.step) {
+            8 -> {
+                if (cur.subStep < 3) {
+                    playSfx(FocusSfx.WHOOSH)
+                    _uiState.update { it.copy(subStep = cur.subStep + 1) }
+                    return
+                }
+            }
+            10 -> {
+                if (cur.subStep < 4) {
+                    playSfx(FocusSfx.WHOOSH)
+                    _uiState.update { it.copy(subStep = cur.subStep + 1) }
+                    return
+                }
+            }
+            12 -> {
+                if (cur.subStep < 5) {
+                    val sfx = if (cur.subStep == 0) FocusSfx.PADLOCK else FocusSfx.WHOOSH
+                    playSfx(sfx)
+                    _uiState.update { it.copy(subStep = cur.subStep + 1) }
+                    return
+                }
+            }
         }
-        _uiState.update { it.copy(step = next) }
+
+        val next = when (cur.step) {
+            2 -> if (cur.isPreparingExam == false) 4 else 3
+            else -> (cur.step + 1).coerceAtMost(16)
+        }
+        playSfx(FocusSfx.WHOOSH)
+        _uiState.update { it.copy(step = next, subStep = 0) }
     }
 
     fun previousStep() {
-        val current = _uiState.value
-        val prev = when (current.step) {
-            3 -> if (current.isPreparingExam == false) 1 else 2
-            else -> (current.step - 1).coerceAtLeast(0)
+        val cur = _uiState.value
+        if (cur.subStep > 0) {
+            _uiState.update { it.copy(subStep = cur.subStep - 1) }
+            return
         }
-        _uiState.update { it.copy(step = prev) }
+        val prev = when (cur.step) {
+            4 -> if (cur.isPreparingExam == false) 2 else 3
+            else -> (cur.step - 1).coerceAtLeast(0)
+        }
+        _uiState.update { it.copy(step = prev, subStep = 0) }
     }
 
-    fun examStatisticHeadline(): Pair<String, String> {
-        val state = _uiState.value
-        if (state.isPreparingExam == false || state.selectedExam.isBlank()) {
-            return "4+ hours" to "lost daily by average students to endless reels & shorts"
-        }
-        return when {
-            state.selectedExam.contains("12", ignoreCase = true) ->
-                "17,68,968" to "students took CBSE Class 12 boards this year"
-            state.selectedExam.contains("10", ignoreCase = true) ->
-                "22,38,827" to "students appeared for Class 10 boards this year"
-            state.selectedExam.contains("NEET", ignoreCase = true) ->
-                "24,06,079" to "students registered for NEET UG this year"
-            state.selectedExam.contains("JEE", ignoreCase = true) ->
-                "14,15,110" to "aspirants competed in IIT JEE this year"
-            state.selectedExam.contains("UPSC", ignoreCase = true) ->
-                "13,40,000+" to "aspirants applied for UPSC Civil Services"
-            else ->
-                "18,50,000+" to "students are competing for ${state.selectedExam} this year"
-        }
+    fun skipToPermissions() {
+        app.voiceEngine.stop()
+        _uiState.update { it.copy(step = 15, subStep = 0) }
     }
 
-    fun completeOnboarding(onFinished: () -> Unit) {
+    fun completeOnboarding(startQuickFocus: Boolean, onFinished: (Boolean) -> Unit) {
+        app.voiceEngine.stop()
         viewModelScope.launch {
             val state = _uiState.value
+            val exam = state.selectedExam.ifBlank { "Class 12" }
             prefsRepo.setOnboardingQuizProfile(
                 name = state.userName.ifBlank { "Aryan" },
                 isPreparingExam = state.isPreparingExam ?: true,
-                selectedExam = state.selectedExam.ifBlank { "Class 12" },
+                selectedExam = exam,
                 studyFrequency = state.studyFrequency.ifBlank { "Sometimes" },
-                scrollHabit = state.scrollHabit.ifBlank { "During study breaks" },
+                scrollHabit = state.biggestDistraction.ifBlank { "Shorts and reels" },
                 dailyGoalMinutes = state.dailyGoalHours * 60
             )
+            prefsRepo.setOnboardingExtendedAnswers(
+                heardFrom = state.heardFrom.ifBlank { "Play Store" },
+                biggestDistraction = state.biggestDistraction.ifBlank { "Shorts and reels" },
+                screenTimeHours = state.screenTimeHours
+            )
+            // Seed exam-specific YouTube Study Mode keywords cleanly
+            state.examProfile.defaultKeywords.forEach { kw ->
+                prefsRepo.addYouTubeStudyKeyword(kw)
+            }
+            // Save first study schedule if chosen
+            state.selectedScheduleSlot?.let { slot ->
+                blockingRepo.addBlockSchedule(
+                    BlockScheduleEntity(
+                        title = slot.title,
+                        startHour = slot.startHour,
+                        startMinute = 0,
+                        endHour = slot.endHour,
+                        endMinute = 0,
+                        daysOfWeekCsv = "1,2,3,4,5,6,7",
+                        targetPackagesCsv = "",
+                        isEnabled = true
+                    )
+                )
+            }
             prefsRepo.setOnboardingCompleted(true)
-            onFinished()
+            playSfx(if (startQuickFocus) FocusSfx.START else FocusSfx.COMPLETE)
+            onFinished(startQuickFocus)
         }
     }
 
-    private fun isAccessibilityServiceEnabled(): Boolean {
-        val am = app.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager ?: return false
-        val enabledServices = am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
-        val expectedServiceName = FocusAccessibilityService::class.java.name
-        return enabledServices.any { it.resolveInfo.serviceInfo.name.contains(expectedServiceName) }
+    override fun onCleared() {
+        super.onCleared()
+        app.voiceEngine.stop()
     }
 }

@@ -23,6 +23,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -58,9 +59,20 @@ import com.focusguard.app.ui.theme.TextMuted
 @Composable
 fun FocusNavGraph(
     preferencesRepository: PreferencesRepository,
-    navController: NavHostController = rememberNavController()
+    navController: NavHostController = rememberNavController(),
+    openActiveFocusRequest: Boolean = false,
+    onConsumedActiveFocusRequest: () -> Unit = {}
 ) {
     val hasCompletedOnboarding by preferencesRepository.hasCompletedOnboarding.collectAsState(initial = true)
+
+    LaunchedEffect(openActiveFocusRequest) {
+        if (openActiveFocusRequest) {
+            navController.navigate(Screen.ActiveSession.route) {
+                launchSingleTop = true
+            }
+            onConsumedActiveFocusRequest()
+        }
+    }
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
@@ -196,9 +208,12 @@ fun FocusNavGraph(
             ) {
                 composable(Screen.Onboarding.route) {
                     OnboardingScreen(
-                        onFinished = {
+                        onFinished = { launchQuickFocus ->
                             navController.navigate(Screen.Focus.route) {
                                 popUpTo(Screen.Onboarding.route) { inclusive = true }
+                            }
+                            if (launchQuickFocus) {
+                                navController.navigate(Screen.ActiveSession.route)
                             }
                         }
                     )

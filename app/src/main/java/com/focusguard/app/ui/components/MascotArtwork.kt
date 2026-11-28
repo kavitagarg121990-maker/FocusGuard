@@ -59,10 +59,13 @@ fun ProBadgePill(modifier: Modifier = Modifier) {
 @Composable
 fun GuardyMascotHead(
     modifier: Modifier = Modifier,
-    showHalo: Boolean = false
+    showHalo: Boolean = false,
+    isSpeaking: Boolean = false,
+    speechPulse: Float = 0f,
+    haloColor: Color = GuardGreen
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "MascotPulse")
-    val haloScale by infiniteTransition.animateFloat(
+    val haloBreath by infiniteTransition.animateFloat(
         initialValue = 0.96f,
         targetValue = 1.04f,
         animationSpec = infiniteRepeatable(
@@ -71,31 +74,49 @@ fun GuardyMascotHead(
         ),
         label = "HaloScale"
     )
+    val headBob by infiniteTransition.animateFloat(
+        initialValue = -1.5f,
+        targetValue = 1.5f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1800, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "HeadBob"
+    )
 
     Canvas(modifier = modifier) {
         val cx = size.width / 2f
-        val cy = size.height / 2f
+        val cy = size.height / 2f + if (isSpeaking) -speechPulse * 2.5f else headBob
         val minDim = size.minDimension
+        val effectiveHaloScale = haloBreath + (if (isSpeaking) speechPulse * 0.08f else 0f)
 
         if (showHalo) {
-            // Outer dotted green ring
-            val outerR = minDim * 0.46f * haloScale
+            // Outer dotted green ring (voice-reactive)
+            val outerR = minDim * 0.45f * effectiveHaloScale
             val dotCount = 110
             for (i in 0 until dotCount) {
                 val angle = (2.0 * PI * i) / dotCount
                 val dx = cx + (outerR * cos(angle)).toFloat()
-                val dy = cy + (outerR * sin(angle)).toFloat()
+                val dy = (size.height / 2f) + (outerR * sin(angle)).toFloat()
+                val dotRadius = minDim * (0.0055f + if (isSpeaking) speechPulse * 0.003f else 0f)
                 drawCircle(
-                    color = GuardGreen.copy(alpha = 0.78f),
-                    radius = minDim * 0.006f,
+                    color = haloColor.copy(alpha = (0.68f + speechPulse * 0.3f).coerceIn(0f, 1f)),
+                    radius = dotRadius,
                     center = Offset(dx, dy)
+                )
+            }
+            if (isSpeaking) {
+                drawCircle(
+                    color = haloColor.copy(alpha = 0.14f * speechPulse),
+                    radius = minDim * 0.36f * effectiveHaloScale,
+                    center = Offset(cx, size.height / 2f)
                 )
             }
             // Inner thin dark-gray circle around avatar
             drawCircle(
                 color = Color(0xFF2B302C),
                 radius = minDim * 0.27f,
-                center = Offset(cx, cy),
+                center = Offset(cx, size.height / 2f),
                 style = Stroke(width = 1.6.dp.toPx())
             )
         }
@@ -195,15 +216,23 @@ fun GuardyMascotHead(
             )
         }
 
-        // Cute gentle smile
-        drawPath(
-            path = Path().apply {
-                moveTo(cx - r * 0.14f, cy + r * 0.43f)
-                quadraticTo(cx, cy + r * 0.54f, cx + r * 0.14f, cy + r * 0.43f)
-            },
-            color = Color(0xFF1F540A),
-            style = Stroke(width = r * 0.05f, cap = StrokeCap.Round)
-        )
+        // Cute gentle smile (animates open softly when speaking)
+        if (isSpeaking && speechPulse > 0.25f) {
+            drawOval(
+                color = Color(0xFF1F540A),
+                topLeft = Offset(cx - r * 0.13f, cy + r * 0.39f),
+                size = Size(r * 0.26f, r * (0.09f + speechPulse * 0.10f))
+            )
+        } else {
+            drawPath(
+                path = Path().apply {
+                    moveTo(cx - r * 0.14f, cy + r * 0.43f)
+                    quadraticTo(cx, cy + r * 0.54f, cx + r * 0.14f, cy + r * 0.43f)
+                },
+                color = Color(0xFF1F540A),
+                style = Stroke(width = r * 0.05f, cap = StrokeCap.Round)
+            )
+        }
     }
 }
 

@@ -17,9 +17,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
-
-    <!-- Notice: android.permission.INTERNET is deliberately omitted.
-         FocusGuard is 100% offline, keeping all personal screen-time data on-device. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <application
         android:name=".FocusGuardApp"
@@ -83,6 +82,17 @@
             <meta-data
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility_service_config" />
+        </service>
+
+        <!-- Notification Listener Service for silencing distracting notifications during Ultra Focus -->
+        <service
+            android:name=".service.FocusNotificationListenerService"
+            android:exported="true"
+            android:label="FocusGuard Notification Blocker"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
         </service>
 
         <!-- Device Admin Receiver (for Strict Mode uninstall prevention) -->

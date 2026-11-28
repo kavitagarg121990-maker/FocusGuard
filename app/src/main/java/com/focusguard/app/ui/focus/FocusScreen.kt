@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +24,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,20 +34,33 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.HourglassEmpty
+import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PlayCircleOutline
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -64,7 +80,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -73,9 +91,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.focusguard.app.data.repository.SpecialAppMode
+import com.focusguard.app.service.PermissionHelper
+import com.focusguard.app.ui.components.ExamStudyAnimationCanvas
 import com.focusguard.app.ui.components.ProBadgePill
 import com.focusguard.app.ui.theme.AmoledBlack
 import com.focusguard.app.ui.theme.CardBorderDark
@@ -101,6 +123,8 @@ fun FocusScreen(
     val haptic = LocalHapticFeedback.current
 
     var showStartSheet by remember { mutableStateOf(false) }
+    var showSelectAppsSheet by remember { mutableStateOf(false) }
+    var showUltraFocusSheet by remember { mutableStateOf(false) }
     var showEditGoalDialog by remember { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner) {
@@ -307,16 +331,19 @@ fun FocusScreen(
                 Spacer(modifier = Modifier.height(10.dp))
             }
 
-            // 3. PRO Shield Status Banner (Unlocked Free)
+            // 3. Shield & Exam Study Status Banner (All Features Unlocked Free)
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = Color(0xFF3E330B),
-                border = BorderStroke(1.dp, Color(0xFF5D4D12)),
+                color = if (uiState.isAccessibilityEnabled) Color(0xFF152911) else Color(0xFF3E330B),
+                border = BorderStroke(
+                    1.dp,
+                    if (uiState.isAccessibilityEnabled) GuardGreen.copy(alpha = 0.4f) else Color(0xFF5D4D12)
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable {
                         if (!uiState.isAccessibilityEnabled) {
-                            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                            PermissionHelper.openAccessibilitySettings(context)
                         } else {
                             onOpenBlocks()
                         }
@@ -332,13 +359,13 @@ fun FocusScreen(
                     Spacer(modifier = Modifier.width(12.dp))
                     Text(
                         text = if (uiState.isAccessibilityEnabled) {
-                            "All Pro shields unlocked"
+                            "All Study Shields Unlocked • Free"
                         } else {
-                            "Enable App Guard shield"
+                            "Enable Accessibility Shield"
                         },
                         color = Color.White,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 15.sp,
+                        fontSize = 14.sp,
                         modifier = Modifier.weight(1f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -349,7 +376,7 @@ fun FocusScreen(
                     ) {
                         Text(
                             text = if (uiState.isAccessibilityEnabled) "ACTIVE" else "FIX",
-                            color = GuardGold,
+                            color = if (uiState.isAccessibilityEnabled) GuardGreen else GuardGold,
                             fontWeight = FontWeight.Bold,
                             fontSize = 12.sp,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -362,6 +389,70 @@ fun FocusScreen(
                         tint = Color.White.copy(alpha = 0.7f),
                         modifier = Modifier.size(20.dp)
                     )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // 3b. Exam-Specific Animated Student Studying Card
+            val examProfile = uiState.examProfile
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = CardDark,
+                border = BorderStroke(1.dp, CardBorderDark),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { viewModel.cycleExamPreview() }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFF0A140C),
+                        modifier = Modifier.size(width = 112.dp, height = 84.dp)
+                    ) {
+                        ExamStudyAnimationCanvas(
+                            animType = examProfile.animType,
+                            modifier = Modifier.fillMaxSize(),
+                            isActiveFocus = uiState.isRunning
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${examProfile.shortTitle} Mode",
+                            color = GuardGreen,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = examProfile.studySceneLabel,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = examProfile.studySceneSubtitle,
+                            color = TextMuted,
+                            fontSize = 12.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Tap to preview another exam",
+                            color = Color(0xFF7D937B),
+                            fontSize = 10.sp
+                        )
+                    }
                 }
             }
 
@@ -787,7 +878,8 @@ fun FocusScreen(
                             .height(126.dp)
                             .clickable {
                                 showStartSheet = false
-                                onOpenBlocks()
+                                viewModel.refreshAppsForPicker()
+                                showSelectAppsSheet = true
                             }
                     ) {
                         Column(
@@ -849,7 +941,10 @@ fun FocusScreen(
                         modifier = Modifier
                             .weight(1f)
                             .height(126.dp)
-                            .clickable { viewModel.toggleUltraFocus() }
+                            .clickable {
+                                showStartSheet = false
+                                showUltraFocusSheet = true
+                            }
                     ) {
                         Box(modifier = Modifier.fillMaxSize()) {
                             Icon(
@@ -930,6 +1025,247 @@ fun FocusScreen(
         }
     }
 
+    // Select Apps to Block During Focus Sheet (Recording 4)
+    if (showSelectAppsSheet) {
+        val pickerSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        var appQuery by remember { mutableStateOf("") }
+        val filteredApps = remember(uiState.installedApps, appQuery) {
+            if (appQuery.isBlank()) uiState.installedApps
+            else uiState.installedApps.filter { it.appName.contains(appQuery, ignoreCase = true) }
+        }
+
+        ModalBottomSheet(
+            onDismissRequest = { showSelectAppsSheet = false },
+            sheetState = pickerSheetState,
+            containerColor = Color(0xFF141715),
+            contentColor = Color.White,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(560.dp)
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 18.dp)
+            ) {
+                Text(
+                    text = "Select Apps to block during focus",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = Color.White
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = appQuery,
+                    onValueChange = { appQuery = it },
+                    placeholder = { Text("Search apps", color = TextMuted) },
+                    leadingIcon = { Icon(Icons.Default.Search, null, tint = TextMuted) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = CardDark,
+                        unfocusedContainerColor = CardDark,
+                        focusedBorderColor = GuardGreen,
+                        unfocusedBorderColor = CardBorderDark,
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    item {
+                        Text("Special Apps", color = TextMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        SpecialAppModeCard(
+                            title = "YouTube",
+                            icon = Icons.Default.PlayCircleOutline,
+                            studySubtitle = "Watch only study channels",
+                            selectedMode = uiState.youTubeMode,
+                            onSelect = { viewModel.setYouTubeMode(it) }
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        SpecialAppModeCard(
+                            title = "Browser apps",
+                            icon = Icons.Default.Public,
+                            studySubtitle = "View only study sites",
+                            selectedMode = uiState.browserMode,
+                            onSelect = { viewModel.setBrowserMode(it) }
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text("Distracting Apps", color = TextMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+
+                    if (uiState.isLoadingApps) {
+                        item {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(color = GuardGreen)
+                            }
+                        }
+                    } else {
+                        items(filteredApps, key = { it.packageName }) { appInfo ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(CardDark)
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val bmp = remember(appInfo.packageName) {
+                                    appInfo.icon?.toBitmap(72, 72)?.asImageBitmap()
+                                }
+                                if (bmp != null) {
+                                    Image(
+                                        bitmap = bmp,
+                                        contentDescription = appInfo.appName,
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                    )
+                                } else {
+                                    Icon(Icons.Default.Shield, null, tint = GuardGreen, modifier = Modifier.size(30.dp))
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(
+                                    text = appInfo.appName,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 14.sp,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Switch(
+                                    checked = appInfo.isBlocked,
+                                    onCheckedChange = { checked ->
+                                        viewModel.toggleAppBlockedFromPicker(appInfo, checked)
+                                    },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = Color.White,
+                                        checkedTrackColor = GuardGreen
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                Button(
+                    onClick = {
+                        showSelectAppsSheet = false
+                        showStartSheet = true
+                    },
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                ) {
+                    Text("Continue", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                }
+            }
+        }
+    }
+
+    // Ultra Focus Settings Sheet (Recording 5)
+    if (showUltraFocusSheet) {
+        val ultraSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showUltraFocusSheet = false },
+            sheetState = ultraSheetState,
+            containerColor = Color(0xFF141715),
+            contentColor = Color.White,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 26.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Ultra Focus Settings",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = Color.White
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+
+                UltraToggleRow(
+                    icon = Icons.Default.Bolt,
+                    title = "Strict mode",
+                    subtitle = "You cannot quit till timer ends",
+                    checked = uiState.ultraStrictMode,
+                    onCheckedChange = { viewModel.updateUltraFocusToggle(strictMode = it) }
+                )
+                UltraToggleRow(
+                    icon = Icons.Default.PlayCircleOutline,
+                    title = "YouTube Study Mode",
+                    subtitle = "Students' favorite • block Shorts & non-study",
+                    checked = uiState.ultraYtStudyMode,
+                    onCheckedChange = { viewModel.updateUltraFocusToggle(ytStudyMode = it) }
+                )
+                UltraToggleRow(
+                    icon = Icons.Default.DeleteForever,
+                    title = "Uninstall Protection",
+                    subtitle = "Block Settings tampering during focus",
+                    checked = uiState.ultraUninstallProtection,
+                    onCheckedChange = { viewModel.updateUltraFocusToggle(uninstallProtection = it) }
+                )
+                UltraToggleRow(
+                    icon = Icons.Default.NotificationsOff,
+                    title = "Block Notifications",
+                    subtitle = if (uiState.permissions.isNotificationListenerEnabled) {
+                        "Silence distracting notifications during focus"
+                    } else {
+                        "Tap to grant Notification Access"
+                    },
+                    checked = uiState.ultraBlockNotifications,
+                    onCheckedChange = { enabled ->
+                        if (enabled && !uiState.permissions.isNotificationListenerEnabled) {
+                            PermissionHelper.openNotificationListenerSettings(context)
+                        }
+                        viewModel.updateUltraFocusToggle(blockNotifications = enabled)
+                    }
+                )
+                UltraToggleRow(
+                    icon = Icons.Default.Home,
+                    title = "Block home screen",
+                    subtitle = "Snap back to Focus screen if you leave",
+                    checked = uiState.ultraBlockHomeScreen,
+                    onCheckedChange = { viewModel.updateUltraFocusToggle(blockHomeScreen = it) }
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        viewModel.setUltraFocusEnabled(true)
+                        showUltraFocusSheet = false
+                        viewModel.startSession()
+                        onLaunchActiveSession()
+                    },
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF0A0D0A)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                ) {
+                    Text("Start Focus Now", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                }
+            }
+        }
+    }
+
     // Edit Daily Goal Dialog
     if (showEditGoalDialog) {
         var tempGoalHours by remember { mutableIntStateOf((uiState.goalMinutes / 60).coerceIn(1, 10)) }
@@ -988,4 +1324,87 @@ fun formatScheduleRange(startHour: Int, startMinute: Int, endHour: Int, endMinut
         return "%02d:%02d %s".format(h12, m, amPm)
     }
     return "${fmt(startHour, startMinute)} - ${fmt(endHour, endMinute)}"
+}
+
+@Composable
+private fun SpecialAppModeCard(
+    title: String,
+    icon: ImageVector,
+    studySubtitle: String,
+    selectedMode: SpecialAppMode,
+    onSelect: (SpecialAppMode) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = CardDark,
+        border = BorderStroke(1.dp, CardBorderDark),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(icon, null, tint = GuardGreen, modifier = Modifier.size(22.dp))
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            listOf(
+                Triple(SpecialAppMode.BLOCK, "Block completely", null),
+                Triple(SpecialAppMode.ALLOW, "Allow completely", null),
+                Triple(SpecialAppMode.STUDY_MODE, "Study Mode", studySubtitle)
+            ).forEach { (mode, label, sub) ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSelect(mode) }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        if (sub != null) {
+                            Text(sub, color = GuardGreen, fontSize = 11.sp)
+                        }
+                    }
+                    RadioButton(
+                        selected = selectedMode == mode,
+                        onClick = { onSelect(mode) },
+                        colors = RadioButtonDefaults.colors(selectedColor = GuardGreen, unselectedColor = TextMuted)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UltraToggleRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = CardDark,
+        border = BorderStroke(1.dp, CardBorderDark),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(icon, null, tint = GuardGold, modifier = Modifier.size(22.dp))
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                Text(subtitle, color = TextMuted, fontSize = 11.sp)
+            }
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = GuardGreen)
+            )
+        }
+    }
 }
