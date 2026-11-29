@@ -31,6 +31,9 @@ data class SettingsUiState(
     val floatingOverlayEnabled: Boolean = true,
     val ytStudyKeywords: List<String> = emptyList(),
     val cloudPresenceEndpoint: String = "",
+    val jsonDbEndpointUrl: String = "",
+    val jsonDbAuthToken: String = "",
+    val jsonSyncStatus: String = "",
     val pomodoroWorkMinutes: Int = 25,
     val pomodoroBreakMinutes: Int = 5,
     val isAccessibilityGranted: Boolean = false,
@@ -150,6 +153,18 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 _uiState.update { it.copy(cloudPresenceEndpoint = ep) }
             }
         }
+
+        viewModelScope.launch {
+            prefsRepo.jsonDbEndpointUrl.collect { url ->
+                _uiState.update { it.copy(jsonDbEndpointUrl = url) }
+            }
+        }
+
+        viewModelScope.launch {
+            prefsRepo.jsonDbAuthToken.collect { tok ->
+                _uiState.update { it.copy(jsonDbAuthToken = tok) }
+            }
+        }
     }
 
     fun setDailyGoalMinutes(minutes: Int) {
@@ -214,5 +229,35 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun setCloudPresenceEndpoint(url: String) {
         viewModelScope.launch { prefsRepo.setCloudPresenceEndpoint(url) }
+    }
+
+    fun saveAndSyncJsonDb(url: String, token: String) {
+        viewModelScope.launch {
+            prefsRepo.setJsonDbEndpoint(url, token)
+            _uiState.update { it.copy(jsonSyncStatus = "Syncing...") }
+            val res = app.remoteConfigRepository.syncFromUrl(url, token)
+            _uiState.update {
+                it.copy(
+                    jsonSyncStatus = res.fold(
+                        onSuccess = { cfg -> "Synced (${cfg.users.size} users, banner=${cfg.bannerTitle.take(22)})" },
+                        onFailure = { err -> "Sync failed: ${err.message}" }
+                    )
+                )
+            }
+        }
+    }
+
+    fun importRawJsonDb(rawJson: String) {
+        viewModelScope.launch {
+            val res = app.remoteConfigRepository.importRawJson(rawJson)
+            _uiState.update {
+                it.copy(
+                    jsonSyncStatus = res.fold(
+                        onSuccess = { cfg -> "Imported JSON (${cfg.users.size} users)" },
+                        onFailure = { err -> "Invalid JSON: ${err.message}" }
+                    )
+                )
+            }
+        }
     }
 }

@@ -95,6 +95,19 @@ class PreferencesRepository(private val context: Context) {
         val SILENCED_NOTIFICATIONS_COUNT = intPreferencesKey("silenced_notifications_count")
         val CLOUD_PRESENCE_ENDPOINT = stringPreferencesKey("cloud_presence_endpoint")
 
+        // v5.0 Auth, JSON Remote Config, Exam Countdown & Study Journal
+        val USER_ID = stringPreferencesKey("user_id")
+        val USER_EMAIL = stringPreferencesKey("user_email")
+        val USER_PHONE = stringPreferencesKey("user_phone")
+        val IS_LOGGED_IN = booleanPreferencesKey("is_logged_in")
+        val LOCAL_USERS_JSON = stringPreferencesKey("local_users_json")
+        val JSON_DB_ENDPOINT_URL = stringPreferencesKey("json_db_endpoint_url")
+        val JSON_DB_AUTH_TOKEN = stringPreferencesKey("json_db_auth_token")
+        val REMOTE_CONFIG_JSON = stringPreferencesKey("remote_config_json")
+        val EXAM_TARGET_DATE_MS = longPreferencesKey("exam_target_date_ms")
+        val SESSION_NOTES_JSON = stringPreferencesKey("session_notes_json")
+        val DAILY_GOAL_CELEBRATED_DAY = longPreferencesKey("daily_goal_celebrated_day")
+
         // Persisted active timer state for screen-off / process restart accuracy
         val SESSION_RUNNING = booleanPreferencesKey("session_running")
         val SESSION_PAUSED = booleanPreferencesKey("session_paused")
@@ -452,6 +465,16 @@ class PreferencesRepository(private val context: Context) {
         prefs[Keys.CLOUD_PRESENCE_ENDPOINT] ?: ""
     }
 
+    val userEmail: Flow<String> = context.dataStore.data.map { prefs -> prefs[Keys.USER_EMAIL] ?: "" }
+    val userPhone: Flow<String> = context.dataStore.data.map { prefs -> prefs[Keys.USER_PHONE] ?: "" }
+    val isLoggedIn: Flow<Boolean> = context.dataStore.data.map { prefs -> prefs[Keys.IS_LOGGED_IN] ?: false }
+    val localUsersJson: Flow<String> = context.dataStore.data.map { prefs -> prefs[Keys.LOCAL_USERS_JSON] ?: "" }
+    val jsonDbEndpointUrl: Flow<String> = context.dataStore.data.map { prefs -> prefs[Keys.JSON_DB_ENDPOINT_URL] ?: "" }
+    val jsonDbAuthToken: Flow<String> = context.dataStore.data.map { prefs -> prefs[Keys.JSON_DB_AUTH_TOKEN] ?: "" }
+    val remoteConfigJson: Flow<String> = context.dataStore.data.map { prefs -> prefs[Keys.REMOTE_CONFIG_JSON] ?: "" }
+    val examTargetDateMs: Flow<Long> = context.dataStore.data.map { prefs -> prefs[Keys.EXAM_TARGET_DATE_MS] ?: 0L }
+    val sessionNotesJson: Flow<String> = context.dataStore.data.map { prefs -> prefs[Keys.SESSION_NOTES_JSON] ?: "" }
+
     val screenTimeHours: Flow<Int> = context.dataStore.data.map { prefs ->
         prefs[Keys.SCREEN_TIME_HOURS] ?: 6
     }
@@ -554,6 +577,63 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setCloudPresenceEndpoint(url: String) {
         context.dataStore.edit { it[Keys.CLOUD_PRESENCE_ENDPOINT] = url.trim() }
+    }
+
+    suspend fun setCurrentUserSession(userId: String, name: String, email: String, phone: String, exam: String) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.USER_ID] = userId
+            prefs[Keys.USER_NAME] = name
+            prefs[Keys.USER_EMAIL] = email
+            prefs[Keys.USER_PHONE] = phone
+            prefs[Keys.SELECTED_EXAM] = exam
+            prefs[Keys.IS_LOGGED_IN] = true
+        }
+    }
+
+    suspend fun clearCurrentUserSession() {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.IS_LOGGED_IN] = false
+        }
+    }
+
+    suspend fun saveLocalUsersJson(json: String) {
+        context.dataStore.edit { it[Keys.LOCAL_USERS_JSON] = json }
+    }
+
+    suspend fun setJsonDbEndpoint(url: String, authToken: String = "") {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.JSON_DB_ENDPOINT_URL] = url.trim()
+            prefs[Keys.JSON_DB_AUTH_TOKEN] = authToken.trim()
+        }
+    }
+
+    suspend fun saveRemoteConfigJson(json: String) {
+        context.dataStore.edit { it[Keys.REMOTE_CONFIG_JSON] = json }
+    }
+
+    suspend fun setExamTargetDateMs(dateMs: Long) {
+        context.dataStore.edit { it[Keys.EXAM_TARGET_DATE_MS] = dateMs }
+    }
+
+    suspend fun appendSessionNote(tag: String, durationMins: Int, note: String) {
+        val clean = note.trim()
+        if (clean.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val existing = prefs[Keys.SESSION_NOTES_JSON] ?: "[]"
+            val arr = runCatching { org.json.JSONArray(existing) }.getOrDefault(org.json.JSONArray())
+            val entry = org.json.JSONObject().apply {
+                put("ts", System.currentTimeMillis())
+                put("tag", tag)
+                put("mins", durationMins)
+                put("note", clean)
+            }
+            val newArr = org.json.JSONArray()
+            newArr.put(entry)
+            for (i in 0 until arr.length().coerceAtMost(29)) {
+                newArr.put(arr.get(i))
+            }
+            prefs[Keys.SESSION_NOTES_JSON] = newArr.toString()
+        }
     }
 
     suspend fun setOnboardingExtendedAnswers(

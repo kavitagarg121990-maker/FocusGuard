@@ -29,28 +29,30 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Build Signed Release APK with Gradle
-        run: ./gradlew assembleRelease --stacktrace
+      - name: Build Signed Release APKs (FocusGuard + Admin)
+        run: ./gradlew :app:assembleRelease :admin:assembleRelease --stacktrace
 
-      - name: Upload Release APK Artifact
+      - name: Upload Release APK Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: FocusGuard-v4.0-release
-          path: app/build/outputs/apk/release/app-release.apk
+          name: FocusGuard-v5.0-APKs
+          path: |
+            app/build/outputs/apk/release/app-release.apk
+            admin/build/outputs/apk/release/admin-release.apk
           if-no-files-found: error
 
-      - name: Copy APK for GitHub Release
-        run: cp app/build/outputs/apk/release/app-release.apk FocusGuard-v4.0-release.apk
+      - name: Copy APKs for GitHub Release
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk FocusGuard-v5.0-release.apk
+          cp admin/build/outputs/apk/release/admin-release.apk FocusGuard-Admin-v5.0-release.apk
 
-      - name: Publish GitHub Release v4.0.0
+      - name: Publish GitHub Release v5.0.0
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete v4.0.0 --yes || true
-          gh release create v4.0.0 FocusGuard-v4.0-release.apk \
-            --title "FocusGuard v4.0.0 (Voice, Particle Morphs, Exam Study Scenes & Blocker Fix)" \
-            --notes "FocusGuard v4.0.0 Upgrade:
-            - Hybrid Guardy Voice & Sound Effects: Tuned TTS + bundled WAV UI chimes & voice-reactive halo
-            - 60fps Particle Morph Onboarding: Exam-personalized reality funnel, competitor grades, 3D box, calendar, brain restore, 9 padlocks & mountain climb
-            - Exam-Specific Student Studying Animations: Distinct animated study desks for NEET, IIT JEE, UPSC, Class 10, Class 12, Banking/SSC, GATE/CAT, Coding & General Focus
-            - Hardened Blocker & Study Mode: Precision Shorts/Reels blocker, YouTube & Browser Study Mode, Ultra Focus (Strict/Notification Blocker/Home Lock), Floating Timer Pill & ColorOS helpers."
+          gh release delete v5.0.0 --yes || true
+          gh release create v5.0.0 FocusGuard-v5.0-release.apk FocusGuard-Admin-v5.0-release.apk \
+            --title "FocusGuard v5.0.0 + FocusGuard Admin APK" \
+            --notes "FocusGuard v5.0.0 & FocusGuard Admin APK:
+            - FocusGuard App: Sign Up (Name, Email, Phone, Password) & Login (Email/Phone + Password) after onboarding, upgraded Guardy voice/SFX/haptics, 60fps particle morphs, exam-specific student studying animations, JSON-controlled remote config, Flashcards, Box Breathing Reset, Math Challenge unlock, Study Reflection Journal, Exam Target Countdown, Brown/Warm ambient audio & live Glance widget.
+            - FocusGuard Admin APK (Passcode: 2010): Full JSON Database control panel (Cloud JSON URL + local JSON export/import), 12 feature flags, maintenance mode, banners/announcements, Study Mode & global block rules, exam stats overrides, registered users manager (ban/add/delete) & live raw JSON editor."

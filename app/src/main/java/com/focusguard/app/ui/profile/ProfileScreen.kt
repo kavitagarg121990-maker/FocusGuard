@@ -93,6 +93,20 @@ fun ProfileScreen(
     val totalMinutesSaved by prefsRepo.totalMinutesSaved.collectAsState(initial = 0)
     val streakDays by prefsRepo.currentStreakDays.collectAsState(initial = 1)
     val treesPlanted by prefsRepo.totalTreesPlanted.collectAsState(initial = 0)
+    val userEmail by prefsRepo.userEmail.collectAsState(initial = "")
+    val userPhone by prefsRepo.userPhone.collectAsState(initial = "")
+    val isLoggedIn by prefsRepo.isLoggedIn.collectAsState(initial = false)
+    val sessionNotesRaw by prefsRepo.sessionNotesJson.collectAsState(initial = "[]")
+
+    val recentNotes = remember(sessionNotesRaw) {
+        runCatching {
+            val arr = org.json.JSONArray(sessionNotesRaw)
+            (0 until arr.length().coerceAtMost(5)).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                "${o.optString("tag", "Study")} (${o.optInt("mins", 0)}m): ${o.optString("note", "")}"
+            }
+        }.getOrDefault(emptyList())
+    }
 
     var showEditNameDialog by remember { mutableStateOf(false) }
 
@@ -457,6 +471,69 @@ fun ProfileScreen(
                         fontSize = 14.sp,
                         modifier = Modifier.padding(20.dp)
                     )
+                }
+
+                Spacer(modifier = Modifier.height(22.dp))
+                Text(
+                    text = "Study Reflection Journal",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = Color.White
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = CardDark,
+                    border = BorderStroke(1.dp, CardBorderDark),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (recentNotes.isEmpty()) {
+                            Text("Complete a focus session to log chapters & study reflections.", color = TextMuted, fontSize = 13.sp)
+                        } else {
+                            recentNotes.forEach { line ->
+                                Text("• $line", color = Color.White, fontSize = 13.sp)
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(22.dp))
+                Text(
+                    text = "Account",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = Color.White
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = CardDark,
+                    border = BorderStroke(1.dp, CardBorderDark),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isLoggedIn) userEmail.ifBlank { userName } else "Guest Mode",
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp
+                            )
+                            Text(
+                                text = if (isLoggedIn && userPhone.isNotBlank()) userPhone else "Sign up or login in Settings / Onboarding",
+                                color = TextMuted,
+                                fontSize = 12.sp
+                            )
+                        }
+                        if (isLoggedIn) {
+                            TextButton(onClick = { scope.launch { app.userAuthRepository.logout() } }) {
+                                Text("Logout", color = Color(0xFFFF7A7A), fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
                 }
             }
         }

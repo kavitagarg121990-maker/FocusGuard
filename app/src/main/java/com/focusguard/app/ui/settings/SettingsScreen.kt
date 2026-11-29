@@ -615,6 +615,82 @@ fun SettingsScreen(
                                 Text("Save", color = primaryGreen, fontWeight = FontWeight.Bold)
                             }
                         }
+
+                        Spacer(modifier = Modifier.height(16.dp))
+                        var jsonUrlInput by remember(uiState.jsonDbEndpointUrl) { mutableStateOf(uiState.jsonDbEndpointUrl) }
+                        var jsonTokenInput by remember(uiState.jsonDbAuthToken) { mutableStateOf(uiState.jsonDbAuthToken) }
+                        var rawJsonPaste by remember { mutableStateOf("") }
+
+                        Text("Admin JSON Database Sync (Controlled by FocusGuard Admin APK)", color = primaryGreen, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        OutlinedTextField(
+                            value = jsonUrlInput,
+                            onValueChange = { jsonUrlInput = it },
+                            placeholder = { Text("https://...firebaseio.com/focusguard.json", color = Color(0xFF7B8E88)) },
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                focusedBorderColor = primaryGreen,
+                                unfocusedBorderColor = cardBorder
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                value = jsonTokenInput,
+                                onValueChange = { jsonTokenInput = it },
+                                placeholder = { Text("Optional Auth Token", color = Color(0xFF7B8E88)) },
+                                singleLine = true,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = Color.White,
+                                    unfocusedTextColor = Color.White,
+                                    focusedBorderColor = primaryGreen,
+                                    unfocusedBorderColor = cardBorder
+                                ),
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Button(
+                                onClick = { viewModel.saveAndSyncJsonDb(jsonUrlInput, jsonTokenInput) },
+                                colors = ButtonDefaults.buttonColors(containerColor = primaryGreen)
+                            ) {
+                                Text("Sync", color = Color.Black, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                value = rawJsonPaste,
+                                onValueChange = { rawJsonPaste = it },
+                                placeholder = { Text("Or paste JSON exported from Admin APK", color = Color(0xFF7B8E88)) },
+                                singleLine = true,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = Color.White,
+                                    unfocusedTextColor = Color.White,
+                                    focusedBorderColor = primaryGreen,
+                                    unfocusedBorderColor = cardBorder
+                                ),
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Button(
+                                onClick = {
+                                    if (rawJsonPaste.isNotBlank()) {
+                                        viewModel.importRawJsonDb(rawJsonPaste)
+                                        rawJsonPaste = ""
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1B4D3E))
+                            ) {
+                                Text("Import", color = primaryGreen, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        if (uiState.jsonSyncStatus.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(uiState.jsonSyncStatus, color = primaryGreen, fontSize = 11.sp)
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.height(20.dp))

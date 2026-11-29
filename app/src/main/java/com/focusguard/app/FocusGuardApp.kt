@@ -6,17 +6,26 @@ import android.app.NotificationManager
 import android.os.Build
 import com.focusguard.app.audio.FocusSfxPlayer
 import com.focusguard.app.audio.GuardyVoiceEngine
+import com.focusguard.app.audio.HapticFeedbackHelper
 import com.focusguard.app.data.local.FocusGuardDatabase
 import com.focusguard.app.data.repository.AppBlockingRepository
 import com.focusguard.app.data.repository.FocusSessionRepository
 import com.focusguard.app.data.repository.PreferencesRepository
+import com.focusguard.app.data.repository.RemoteConfigRepository
 import com.focusguard.app.data.repository.StudyPresenceRepository
 import com.focusguard.app.data.repository.UsageStatsRepository
+import com.focusguard.app.data.repository.UserAuthRepository
 import com.focusguard.app.service.AppBlockerForegroundService
 import com.focusguard.app.service.FocusTimerService
 import com.focusguard.app.worker.DailySnapshotWorker
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class FocusGuardApp : Application() {
+
+    private val appScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     val database: FocusGuardDatabase by lazy {
         FocusGuardDatabase.getInstance(this)
@@ -28,6 +37,14 @@ class FocusGuardApp : Application() {
 
     val studyPresenceRepository: StudyPresenceRepository by lazy {
         StudyPresenceRepository(preferencesRepository)
+    }
+
+    val remoteConfigRepository: RemoteConfigRepository by lazy {
+        RemoteConfigRepository(this, preferencesRepository, appBlockingRepository)
+    }
+
+    val userAuthRepository: UserAuthRepository by lazy {
+        UserAuthRepository(preferencesRepository, remoteConfigRepository)
     }
 
     val sfxPlayer: FocusSfxPlayer by lazy {
@@ -70,6 +87,16 @@ class FocusGuardApp : Application() {
         DailySnapshotWorker.schedule(this)
         // Start foreground app blocker service
         AppBlockerForegroundService.start(this)
+        // Sync Admin JSON DB & feedback preferences in background
+        appScope.launch {
+            preferencesRepository.soundChimeEnabled.collect { sfxPlayer.isEnabled = it }
+        }
+        appScope.launch {
+            preferencesRepository.hapticsEnabled.collect { HapticFeedbackHelper.isEnabled = it }
+        }
+        appScope.launch {
+            remoteConfigRepository.loadCachedAndSync()
+        }
     }
 
     private fun createNotificationChannels() {

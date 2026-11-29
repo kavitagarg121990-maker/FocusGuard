@@ -11,22 +11,27 @@ enum class FocusSfx(val resId: Int) {
     PADLOCK(R.raw.sfx_padlock),
     ALERT(R.raw.sfx_alert),
     START(R.raw.sfx_start),
-    COMPLETE(R.raw.sfx_complete)
+    COMPLETE(R.raw.sfx_complete),
+    TICK(R.raw.sfx_tick),
+    WARM_CHIME(R.raw.sfx_chime_warm),
+    UNLOCK(R.raw.sfx_unlock),
+    CELEBRATE(R.raw.sfx_celebrate)
 }
 
 /**
  * Low-latency SoundPool UI sound effects player for onboarding morphs,
- * selection pops, padlocks, block alerts, and session chimes.
+ * selection pops, padlocks, block alerts, ticks, chimes, and celebration fanfares.
  */
 class FocusSfxPlayer(context: Context) {
 
     private val appContext = context.applicationContext
     private val loadedIds = mutableMapOf<FocusSfx, Int>()
+
     @Volatile
     var isEnabled: Boolean = true
 
     private val soundPool: SoundPool = SoundPool.Builder()
-        .setMaxStreams(4)
+        .setMaxStreams(6)
         .setAudioAttributes(
             AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
@@ -41,7 +46,7 @@ class FocusSfxPlayer(context: Context) {
         }
     }
 
-    fun play(sfx: FocusSfx, volume: Float = 0.7f) {
+    fun play(sfx: FocusSfx, volume: Float = 0.72f) {
         if (!isEnabled) return
         val id = loadedIds[sfx] ?: return
         try {

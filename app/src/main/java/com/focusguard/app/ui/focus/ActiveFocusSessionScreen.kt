@@ -56,8 +56,10 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.focusguard.app.data.model.FocusSoundType
 import com.focusguard.app.ui.components.AuroraSessionBackground
+import com.focusguard.app.ui.components.ExamFlashcardDeckSheet
 import com.focusguard.app.ui.components.ExamStudyAnimationCanvas
 import com.focusguard.app.ui.components.GuardyMascotHead
+import com.focusguard.app.ui.components.SessionReflectionDialog
 import com.focusguard.app.ui.theme.CardDark
 import com.focusguard.app.ui.theme.GuardGold
 import com.focusguard.app.ui.theme.GuardGreen
@@ -75,6 +77,7 @@ fun ActiveFocusSessionScreen(
     val speechPulse by viewModel.speechPulse.collectAsState()
     var showTagMenu by remember { mutableStateOf(false) }
     var showOptionsSheet by remember { mutableStateOf(false) }
+    var showFlashcardsSheet by remember { mutableStateOf(false) }
 
     val isStrictLocked = uiState.isUltraFocus && uiState.ultraStrictMode && uiState.isRunning
 
@@ -505,12 +508,26 @@ fun ActiveFocusSessionScreen(
                     ) {
                         Text("+5 mins", color = Color.White, fontWeight = FontWeight.Bold)
                     }
+                    if (uiState.remoteConfig.flashcardsEnabled) {
+                        Button(
+                            onClick = {
+                                showOptionsSheet = false
+                                showFlashcardsSheet = true
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF172D15)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                        ) {
+                            Text("Flashcards", color = GuardGreen, fontWeight = FontWeight.Bold)
+                        }
+                    }
                     if (!isStrictLocked) {
                         Button(
                             onClick = {
                                 showOptionsSheet = false
                                 viewModel.finishAndBankTime()
-                                onExitSession()
                             },
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E1616)),
@@ -518,11 +535,33 @@ fun ActiveFocusSessionScreen(
                                 .weight(1f)
                                 .height(48.dp)
                         ) {
-                            Text("Finish Session", color = Color(0xFFFF8A8A), fontWeight = FontWeight.Bold)
+                            Text("Finish", color = Color(0xFFFF8A8A), fontWeight = FontWeight.Bold)
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showFlashcardsSheet) {
+        ExamFlashcardDeckSheet(
+            examType = examProfile.animType,
+            examTitle = examProfile.shortTitle,
+            onDismiss = { showFlashcardsSheet = false }
+        )
+    }
+
+    uiState.lastCompletedMinutesForJournal?.let { banked ->
+        SessionReflectionDialog(
+            durationMinutes = banked,
+            onSkip = {
+                viewModel.dismissJournalPrompt()
+                onExitSession()
+            },
+            onSaveNote = { note ->
+                viewModel.saveSessionJournalNote(note)
+                onExitSession()
+            }
+        )
     }
 }

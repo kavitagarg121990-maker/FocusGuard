@@ -5,9 +5,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.focusguard.app.FocusGuardApp
 import com.focusguard.app.audio.FocusSfx
+import com.focusguard.app.audio.HapticFeedbackHelper
 import com.focusguard.app.data.local.entity.BlockScheduleEntity
 import com.focusguard.app.data.model.ExamCatalog
 import com.focusguard.app.data.model.ExamProfile
+import com.focusguard.app.data.model.FocusGuardJsonConfig
 import com.focusguard.app.data.model.FocusSoundType
 import com.focusguard.app.data.model.FocusTheme
 import com.focusguard.app.data.model.InstalledAppInfo
@@ -81,6 +83,9 @@ data class FocusUiState(
     val isPreparingExam: Boolean = true,
     val selectedExam: String = "NEET",
     val examProfile: ExamProfile = ExamCatalog.resolve("NEET", true),
+    val examTargetDateMs: Long = 0L,
+    val remoteConfig: FocusGuardJsonConfig = FocusGuardJsonConfig(),
+    val lastCompletedMinutesForJournal: Int? = null,
     val selectedSound: FocusSoundType = FocusSoundType.NONE,
     val selectedTheme: FocusTheme = FocusTheme.EMERALD_CALM,
     val isPremium: Boolean = true,
@@ -119,6 +124,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
     private val blockingRepo = app.appBlockingRepository
     private val usageRepo = app.usageStatsRepository
     private val presenceRepo = app.studyPresenceRepository
+    private val remoteConfigRepo = app.remoteConfigRepository
     private val audioPlayer = AudioFocusPlayer()
 
     private val _uiState = MutableStateFlow(FocusUiState())
@@ -253,6 +259,16 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
             blockingRepo.blockSchedules.collect { schedules ->
                 val next = schedules.firstOrNull { it.isEnabled } ?: schedules.firstOrNull()
                 _uiState.update { it.copy(upcomingSchedule = next) }
+            }
+        }
+        viewModelScope.launch {
+            prefsRepo.examTargetDateMs.collect { ms ->
+                _uiState.update { it.copy(examTargetDateMs = ms) }
+            }
+        }
+        viewModelScope.launch {
+            remoteConfigRepo.config.collect { cfg ->
+                _uiState.update { it.copy(remoteConfig = cfg) }
             }
         }
     }
@@ -421,11 +437,33 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
     fun finishAndBankTime() {
         audioPlayer.stop()
         val bankedMinutes = FocusTimerManager.finishAndBank(getApplication())
+        HapticFeedbackHelper.milestone(app)
         viewModelScope.launch {
             prefsRepo.incrementTreesPlanted()
             prefsRepo.addMinutesSaved(bankedMinutes)
             prefsRepo.setStrictMode(false)
+            _uiState.update { it.copy(lastCompletedMinutesForJournal = bankedMinutes) }
         }
+    }
+
+    fun dismissJournalPrompt() {
+        _uiState.update { it.copy(lastCompletedMinutesForJournal = null) }
+    }
+
+    fun saveSessionJournalNote(note: String) {
+        val mins = _uiState.value.lastCompletedMinutesForJournal ?: 1
+        val tag = _uiState.value.activeTag
+        viewModelScope.launch {
+            prefsRepo.appendSessionNote(tag, mins, note)
+            _uiState.update { it.copy(lastCompletedMinutesForJournal = null) }
+        }
+    }
+
+    fun setExamTargetDaysFromNow(days: Int) {
+        app.sfxPlayer.play(FocusSfx.POP)
+        HapticFeedbackHelper.tap(app)
+        val ms = System.currentTimeMillis() + days * 86_400_000L
+        viewModelScope.launch { prefsRepo.setExamTargetDateMs(ms) }
     }
 
     fun speakEncouragement(line: String) {

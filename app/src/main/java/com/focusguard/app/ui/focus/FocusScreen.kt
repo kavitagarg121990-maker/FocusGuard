@@ -97,6 +97,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.focusguard.app.data.repository.SpecialAppMode
 import com.focusguard.app.service.PermissionHelper
+import com.focusguard.app.ui.components.BreathingResetDialog
+import com.focusguard.app.ui.components.ExamFlashcardDeckSheet
 import com.focusguard.app.ui.components.ExamStudyAnimationCanvas
 import com.focusguard.app.ui.components.ProBadgePill
 import com.focusguard.app.ui.theme.AmoledBlack
@@ -126,6 +128,9 @@ fun FocusScreen(
     var showSelectAppsSheet by remember { mutableStateOf(false) }
     var showUltraFocusSheet by remember { mutableStateOf(false) }
     var showEditGoalDialog by remember { mutableStateOf(false) }
+    var showBreathingDialog by remember { mutableStateOf(false) }
+    var showFlashcardsSheet by remember { mutableStateOf(false) }
+    var showExamDaysDialog by remember { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -359,7 +364,7 @@ fun FocusScreen(
                     Spacer(modifier = Modifier.width(12.dp))
                     Text(
                         text = if (uiState.isAccessibilityEnabled) {
-                            "All Study Shields Unlocked • Free"
+                            uiState.remoteConfig.bannerTitle
                         } else {
                             "Enable Accessibility Shield"
                         },
@@ -452,6 +457,85 @@ fun FocusScreen(
                             color = Color(0xFF7D937B),
                             fontSize = 10.sp
                         )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // 3c. Admin Announcement (if enabled in JSON DB) + Exam Countdown & Study Tools Row
+            if (uiState.remoteConfig.announcementEnabled && uiState.remoteConfig.announcementMessage.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xFF1A2512),
+                    border = BorderStroke(1.dp, GuardGreen.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Text(uiState.remoteConfig.announcementTitle, color = GuardGreen, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(uiState.remoteConfig.announcementMessage, color = Color.White, fontSize = 12.sp)
+                    }
+                }
+            }
+
+            val daysRemaining = remember(uiState.examTargetDateMs) {
+                if (uiState.examTargetDateMs <= 0L) null
+                else ((uiState.examTargetDateMs - System.currentTimeMillis()) / 86_400_000L).toInt().coerceAtLeast(0)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = CardDark,
+                    border = BorderStroke(1.dp, CardBorderDark),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { showExamDaysDialog = true }
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text("Exam Target", color = TextMuted, fontSize = 11.sp)
+                        Text(
+                            text = if (daysRemaining != null) "$daysRemaining days left" else "Set exam date",
+                            color = GuardGold,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            maxLines = 1
+                        )
+                    }
+                }
+                if (uiState.remoteConfig.flashcardsEnabled) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = CardDark,
+                        border = BorderStroke(1.dp, CardBorderDark),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { showFlashcardsSheet = true }
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text("Revision", color = TextMuted, fontSize = 11.sp)
+                            Text("Flashcards", color = GuardGreen, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
+                    }
+                }
+                if (uiState.remoteConfig.breathingResetEnabled) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = CardDark,
+                        border = BorderStroke(1.dp, CardBorderDark),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { showBreathingDialog = true }
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text("Calm Mind", color = TextMuted, fontSize = 11.sp)
+                            Text("Breathe 4-4", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
                     }
                 }
             }
@@ -1307,6 +1391,72 @@ fun FocusScreen(
             dismissButton = {
                 TextButton(onClick = { showEditGoalDialog = false }) {
                     Text("Cancel", color = TextMuted)
+                }
+            }
+        )
+    }
+
+    if (showBreathingDialog) {
+        BreathingResetDialog(
+            onDismiss = { showBreathingDialog = false },
+            onDone = { showBreathingDialog = false }
+        )
+    }
+
+    if (showFlashcardsSheet) {
+        ExamFlashcardDeckSheet(
+            examType = uiState.examProfile.animType,
+            examTitle = uiState.examProfile.shortTitle,
+            onDismiss = { showFlashcardsSheet = false }
+        )
+    }
+
+    if (showExamDaysDialog) {
+        var daysInput by remember { mutableStateOf("90") }
+        AlertDialog(
+            onDismissRequest = { showExamDaysDialog = false },
+            containerColor = CardDark,
+            title = { Text("Days Until ${uiState.examProfile.shortTitle}", color = Color.White, fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = daysInput,
+                    onValueChange = { daysInput = it.filter { ch -> ch.isDigit() } },
+                    placeholder = { Text("Days left (e.g. 90)", color = TextMuted) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedBorderColor = GuardGreen,
+                        unfocusedBorderColor = CardBorderDark
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val d = (daysInput.toIntOrNull() ?: 90).coerceIn(1, 1500)
+                    viewModel.setExamTargetDaysFromNow(d)
+                    showExamDaysDialog = false
+                }) {
+                    Text("Save", color = GuardGreen, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showExamDaysDialog = false }) {
+                    Text("Cancel", color = TextMuted)
+                }
+            }
+        )
+    }
+
+    if (uiState.remoteConfig.maintenanceMode) {
+        AlertDialog(
+            onDismissRequest = {},
+            containerColor = CardDark,
+            title = { Text("Maintenance Mode", color = GuardGold, fontWeight = FontWeight.Bold) },
+            text = { Text(uiState.remoteConfig.maintenanceMessage, color = Color.White, fontSize = 14.sp) },
+            confirmButton = {
+                TextButton(onClick = { onOpenSettings() }) {
+                    Text("Sync / Settings", color = GuardGreen, fontWeight = FontWeight.Bold)
                 }
             }
         )

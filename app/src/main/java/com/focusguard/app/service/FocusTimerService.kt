@@ -177,6 +177,8 @@ class FocusTimerService : Service() {
         tickerJob?.cancel()
         tickerJob = serviceScope.launch {
             var tickCount = 0
+            var spokenOneMinWarning = false
+            val app = application as? FocusGuardApp
             while (isActive) {
                 delay(500)
                 if (!isPaused) {
@@ -197,6 +199,12 @@ class FocusTimerService : Service() {
                             elapsedSeconds = (totalDurationSeconds - remainingSeconds).coerceAtLeast(0)
                             FocusTimerManager.updateTick(elapsedSeconds, remainingSeconds)
                             syncFloatingOverlay()
+                            if (remainingSeconds == 60 && !spokenOneMinWarning && totalDurationSeconds >= 180) {
+                                spokenOneMinWarning = true
+                                app?.sfxPlayer?.play(FocusSfx.WARM_CHIME)
+                                val exam = runCatching { app?.preferencesRepository?.selectedExam?.first() ?: "Study" }.getOrDefault("Study")
+                                app?.voiceEngine?.speakMilestone(1, exam)
+                            }
                             tickCount++
                             if (remainingSeconds <= 0) {
                                 onTimerComplete()
@@ -233,7 +241,7 @@ class FocusTimerService : Service() {
         val bankedMins = (totalDurationSeconds / 60).coerceAtLeast(1)
         FocusTimerManager.markCompletedReset(this, bankedMins)
         app?.let {
-            it.sfxPlayer.play(FocusSfx.COMPLETE)
+            it.sfxPlayer.play(FocusSfx.CELEBRATE)
             serviceScope.launch {
                 val themeId = it.preferencesRepository.activeThemeId.first()
                 val now = System.currentTimeMillis()
@@ -246,7 +254,9 @@ class FocusTimerService : Service() {
                     soundId = activeTag
                 )
                 it.preferencesRepository.addMinutesSaved(bankedMins)
+                it.preferencesRepository.incrementTreesPlanted()
                 runCatching { FocusGuardGlanceWidget().updateAll(applicationContext) }
+                it.voiceEngine.speak("Session complete! Great work banking $bankedMins minutes.")
             }
         }
 

@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.focusguard.app.FocusGuardApp
 import com.focusguard.app.audio.FocusSfx
+import com.focusguard.app.audio.HapticFeedbackHelper
 import com.focusguard.app.data.local.entity.BlockScheduleEntity
 import com.focusguard.app.data.model.ExamCatalog
 import com.focusguard.app.data.model.ExamProfile
@@ -46,6 +47,14 @@ data class OnboardingUiState(
     val dailyGoalHours: Int = 6,
     val selectedScheduleSlot: ScheduleSlot? = null,
     val userName: String = "",
+    val authIsLoginTab: Boolean = false,
+    val authEmail: String = "",
+    val authPhone: String = "",
+    val authPassword: String = "",
+    val authIdentifier: String = "",
+    val authError: String? = null,
+    val isAuthBusy: Boolean = false,
+    val isAuthenticated: Boolean = false,
     val permissions: GuardPermissionsStatus = GuardPermissionsStatus()
 ) {
     val examProfile: ExamProfile
@@ -62,12 +71,15 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
     private val app = application as FocusGuardApp
     private val prefsRepo = app.preferencesRepository
     private val blockingRepo = app.appBlockingRepository
+    private val authRepo = app.userAuthRepository
+    private val remoteConfigRepo = app.remoteConfigRepository
 
     private val _uiState = MutableStateFlow(OnboardingUiState())
     val uiState: StateFlow<OnboardingUiState> = _uiState.asStateFlow()
 
     val isVoiceSpeaking = app.voiceEngine.isSpeaking
     val speechPulse = app.voiceEngine.speechPulse
+    val remoteConfig = remoteConfigRepo.config
 
     val heardFromOptions = listOf(
         "Friends / Family",
@@ -138,6 +150,75 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
 
     fun playSfx(sfx: FocusSfx) {
         app.sfxPlayer.play(sfx)
+        if (sfx == FocusSfx.PADLOCK) {
+            HapticFeedbackHelper.lock(app)
+        } else {
+            HapticFeedbackHelper.tap(app)
+        }
+    }
+
+    fun setAuthTab(isLogin: Boolean) {
+        playSfx(FocusSfx.POP)
+        _uiState.update { it.copy(authIsLoginTab = isLogin, authError = null) }
+    }
+
+    fun updateAuthFields(
+        name: String? = null,
+        email: String? = null,
+        phone: String? = null,
+        password: String? = null,
+        identifier: String? = null
+    ) {
+        _uiState.update { s ->
+            s.copy(
+                userName = name ?: s.userName,
+                authEmail = email ?: s.authEmail,
+                authPhone = phone ?: s.authPhone,
+                authPassword = password ?: s.authPassword,
+                authIdentifier = identifier ?: s.authIdentifier,
+                authError = null
+            )
+        }
+    }
+
+    fun submitAuthAndComplete(startQuickFocus: Boolean, onFinished: (Boolean) -> Unit) {
+        val state = _uiState.value
+        _uiState.update { it.copy(isAuthBusy = true, authError = null) }
+        viewModelScope.launch {
+            val result = if (state.authIsLoginTab) {
+                authRepo.login(state.authIdentifier, state.authPassword)
+            } else {
+                authRepo.signUp(
+                    name = state.userName,
+                    email = state.authEmail,
+                    phone = state.authPhone,
+                    password = state.authPassword,
+                    exam = state.selectedExam.ifBlank { "General" }
+                )
+            }
+            result.onSuccess { user ->
+                _uiState.update {
+                    it.copy(
+                        isAuthBusy = false,
+                        isAuthenticated = true,
+                        userName = user.name,
+                        selectedExam = user.exam
+                    )
+                }
+                HapticFeedbackHelper.milestone(app)
+                completeOnboarding(startQuickFocus, onFinished)
+                app.voiceEngine.speakGreeting(user.name, _uiState.value.examProfile.shortTitle)
+            }.onFailure { err ->
+                playSfx(FocusSfx.ALERT)
+                HapticFeedbackHelper.alert(app)
+                _uiState.update {
+                    it.copy(
+                        isAuthBusy = false,
+                        authError = err.message ?: "Authentication failed"
+                    )
+                }
+            }
+        }
     }
 
     fun setHeardFrom(source: String) {

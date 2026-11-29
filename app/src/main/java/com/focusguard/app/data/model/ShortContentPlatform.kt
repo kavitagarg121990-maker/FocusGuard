@@ -60,7 +60,9 @@ enum class FocusSoundType(val id: String, val title: String, val isPremium: Bool
     NONE("none", "Silent", false),
     WHITE_NOISE("white_noise", "White Noise", true),
     RAIN("rain", "Gentle Rain", true),
-    BINAURAL("binaural", "Binaural Focus (40Hz)", true)
+    BINAURAL("binaural", "Binaural Focus (40Hz)", true),
+    BROWN_NOISE("brown_noise", "Brown Library", false),
+    LOFI_HUM("lofi_hum", "Warm Pad", false)
 }
 
 /**

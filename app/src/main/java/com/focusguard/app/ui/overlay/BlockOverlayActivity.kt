@@ -54,10 +54,13 @@ import androidx.lifecycle.lifecycleScope
 import com.focusguard.app.FocusGuardApp
 import com.focusguard.app.MainActivity
 import com.focusguard.app.audio.FocusSfx
+import com.focusguard.app.audio.HapticFeedbackHelper
 import com.focusguard.app.data.repository.SpecialAppMode
 import com.focusguard.app.service.BlockCooldownTracker
 import com.focusguard.app.service.FocusTimerManager
+import com.focusguard.app.ui.components.BreathingResetDialog
 import com.focusguard.app.ui.components.FrictionWaitDialog
+import com.focusguard.app.ui.components.MathUnlockChallengeDialog
 import com.focusguard.app.ui.theme.AmoledBlack
 import com.focusguard.app.ui.theme.CardBorderDark
 import com.focusguard.app.ui.theme.CardDark
@@ -80,6 +83,8 @@ class BlockOverlayActivity : ComponentActivity() {
 
         val app = application as? FocusGuardApp
         app?.sfxPlayer?.play(FocusSfx.ALERT)
+        HapticFeedbackHelper.alert(this)
+        app?.voiceEngine?.speakBlockReminder(appName)
 
         val appIconBitmap = runCatching {
             packageManager.getApplicationIcon(packageName).toBitmap(128, 128).asImageBitmap()
@@ -88,6 +93,8 @@ class BlockOverlayActivity : ComponentActivity() {
         setContent {
             FocusGuardTheme(darkTheme = true) {
                 var showFrictionDialog by remember { mutableStateOf(false) }
+                var showMathChallenge by remember { mutableStateOf(false) }
+                var showBreathingReset by remember { mutableStateOf(false) }
 
                 Surface(
                     modifier = Modifier.fillMaxSize(),
@@ -240,13 +247,28 @@ class BlockOverlayActivity : ComponentActivity() {
 
                             if (!isStrict) {
                                 Spacer(modifier = Modifier.height(8.dp))
-                                TextButton(onClick = { showFrictionDialog = true }) {
-                                    Icon(Icons.Default.HourglassTop, null, tint = TextMuted, modifier = Modifier.size(15.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Need 5 minutes?", color = TextMuted, fontSize = 13.sp)
+                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    TextButton(onClick = { showBreathingReset = true }) {
+                                        Text("Breathe 16s", color = GuardGreen, fontSize = 13.sp)
+                                    }
+                                    TextButton(onClick = { showFrictionDialog = true }) {
+                                        Icon(Icons.Default.HourglassTop, null, tint = TextMuted, modifier = Modifier.size(15.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Need 5 minutes?", color = TextMuted, fontSize = 13.sp)
+                                    }
                                 }
                             }
                         }
+                    }
+
+                    if (showBreathingReset) {
+                        BreathingResetDialog(
+                            onDismiss = { showBreathingReset = false },
+                            onDone = {
+                                showBreathingReset = false
+                                stayInFocus()
+                            }
+                        )
                     }
 
                     if (showFrictionDialog) {
@@ -256,6 +278,18 @@ class BlockOverlayActivity : ComponentActivity() {
                             onDismiss = { showFrictionDialog = false },
                             onConfirmedUnlock = {
                                 showFrictionDialog = false
+                                showMathChallenge = true
+                            }
+                        )
+                    }
+
+                    if (showMathChallenge) {
+                        MathUnlockChallengeDialog(
+                            appName = appName,
+                            onDismiss = { showMathChallenge = false },
+                            onSolved = {
+                                showMathChallenge = false
+                                app?.sfxPlayer?.play(FocusSfx.UNLOCK)
                                 BlockCooldownTracker.grantTemporaryUnlock(packageName, 5 * 60_000L)
                                 finish()
                             }

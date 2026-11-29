@@ -42,6 +42,13 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -322,21 +329,27 @@ fun OnboardingScreen(
                     )
                     16 -> StepKickoffWithExamPreview(
                         uiState = uiState,
-                        onNameChange = { viewModel.updateName(it) },
+                        authRequired = viewModel.remoteConfig.collectAsState().value.authRequiredOnOnboarding,
+                        onTabChange = { viewModel.setAuthTab(it) },
+                        onFieldChange = { n, e, p, pw, id ->
+                            viewModel.updateAuthFields(n, e, p, pw, id)
+                        },
                         onSpeak = { viewModel.speakLine(it) },
-                        onStartFocus = {
-                            viewModel.completeOnboarding(startQuickFocus = true) {
-                                FocusTimerManager.start(
-                                    context = context,
-                                    mode = FocusTimerMode.TIMER,
-                                    durationSeconds = 2 * 60,
-                                    tag = uiState.examProfile.shortTitle,
-                                    ultraFocus = false
-                                )
-                                onFinished(true)
+                        onSubmitAuth = { startQuick ->
+                            viewModel.submitAuthAndComplete(startQuick) { quick ->
+                                if (quick) {
+                                    FocusTimerManager.start(
+                                        context = context,
+                                        mode = FocusTimerMode.TIMER,
+                                        durationSeconds = 2 * 60,
+                                        tag = uiState.examProfile.shortTitle,
+                                        ultraFocus = false
+                                    )
+                                }
+                                onFinished(quick)
                             }
                         },
-                        onGoDashboard = {
+                        onGoGuest = {
                             viewModel.completeOnboarding(startQuickFocus = false) {
                                 onFinished(false)
                             }
@@ -1351,31 +1364,130 @@ private fun PermissionStepRow(
 @Composable
 private fun StepKickoffWithExamPreview(
     uiState: OnboardingUiState,
-    onNameChange: (String) -> Unit,
+    authRequired: Boolean,
+    onTabChange: (Boolean) -> Unit,
+    onFieldChange: (name: String?, email: String?, phone: String?, password: String?, identifier: String?) -> Unit,
     onSpeak: (String) -> Unit,
-    onStartFocus: () -> Unit,
-    onGoDashboard: () -> Unit
+    onSubmitAuth: (startQuickFocus: Boolean) -> Unit,
+    onGoGuest: () -> Unit
 ) {
     val profile = uiState.examProfile
-    LaunchedEffect(profile.id) {
-        onSpeak("Let's start your 2 minute focus timer for ${profile.shortTitle}")
+    var showPassword by remember { mutableStateOf(false) }
+
+    LaunchedEffect(profile.id, uiState.authIsLoginTab) {
+        val msg = if (uiState.authIsLoginTab) {
+            "Welcome back! Login with your email or phone number and password."
+        } else {
+            "Create your FocusGuard account to save your ${profile.shortTitle} progress."
+        }
+        onSpeak(msg)
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 22.dp, vertical = 14.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 22.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            MascotQuestionBubble("Let's start your 2 min focus timer!")
-            Spacer(modifier = Modifier.height(14.dp))
+        MascotQuestionBubble(
+            if (uiState.authIsLoginTab) "Welcome back! Log in to continue"
+            else "Create your FocusGuard account"
+        )
+        Spacer(modifier = Modifier.height(14.dp))
 
+        // Sign Up / Login Toggle Tabs
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = CardDark,
+            border = BorderStroke(1.dp, CardBorderDark),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(modifier = Modifier.padding(4.dp)) {
+                listOf(false to "Sign Up", true to "Login").forEach { (isLogin, title) ->
+                    val sel = uiState.authIsLoginTab == isLogin
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (sel) GuardGreen else Color.Transparent,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { onTabChange(isLogin) }
+                    ) {
+                        Text(
+                            text = title,
+                            color = if (sel) Color.Black else Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(vertical = 10.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        if (!uiState.authIsLoginTab) {
+            // Sign Up: Name, Email, Phone Number, Password
             OutlinedTextField(
                 value = uiState.userName,
-                onValueChange = onNameChange,
-                placeholder = { Text("Your name (e.g. Aryan)", color = TextMuted) },
+                onValueChange = { onFieldChange(it, null, null, null, null) },
+                placeholder = { Text("Full Name", color = TextMuted) },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = CardDark,
+                    unfocusedContainerColor = CardDark,
+                    focusedBorderColor = GuardGreen,
+                    unfocusedBorderColor = CardBorderDark,
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedTextField(
+                value = uiState.authEmail,
+                onValueChange = { onFieldChange(null, it, null, null, null) },
+                placeholder = { Text("Email Address", color = TextMuted) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = CardDark,
+                    unfocusedContainerColor = CardDark,
+                    focusedBorderColor = GuardGreen,
+                    unfocusedBorderColor = CardBorderDark,
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedTextField(
+                value = uiState.authPhone,
+                onValueChange = { onFieldChange(null, null, it, null, null) },
+                placeholder = { Text("Phone Number", color = TextMuted) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = CardDark,
+                    unfocusedContainerColor = CardDark,
+                    focusedBorderColor = GuardGreen,
+                    unfocusedBorderColor = CardBorderDark,
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+        } else {
+            // Login: Email or Phone Number
+            OutlinedTextField(
+                value = uiState.authIdentifier,
+                onValueChange = { onFieldChange(null, null, null, null, it) },
+                placeholder = { Text("Email or Phone Number", color = TextMuted) },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
                 colors = OutlinedTextFieldDefaults.colors(
@@ -1390,13 +1502,55 @@ private fun StepKickoffWithExamPreview(
             )
         }
 
+        Spacer(modifier = Modifier.height(8.dp))
+        OutlinedTextField(
+            value = uiState.authPassword,
+            onValueChange = { onFieldChange(null, null, null, it, null) },
+            placeholder = { Text("Password", color = TextMuted) },
+            singleLine = true,
+            visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+            trailingIcon = {
+                IconButton(onClick = { showPassword = !showPassword }) {
+                    Icon(
+                        imageVector = if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                        contentDescription = "Toggle password",
+                        tint = TextMuted
+                    )
+                }
+            },
+            shape = RoundedCornerShape(14.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = CardDark,
+                unfocusedContainerColor = CardDark,
+                focusedBorderColor = GuardGreen,
+                unfocusedBorderColor = CardBorderDark,
+                focusedTextColor = Color.White,
+                unfocusedTextColor = Color.White
+            ),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        if (!uiState.authError.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = uiState.authError,
+                color = GuardRed,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // Exam-specific studying animation preview
         Surface(
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(20.dp),
             color = Color(0xFF0D1810),
             border = BorderStroke(1.dp, GuardGreen.copy(alpha = 0.45f)),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(230.dp)
+                .height(145.dp)
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 ExamStudyAnimationCanvas(
@@ -1406,27 +1560,37 @@ private fun StepKickoffWithExamPreview(
                 Column(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(14.dp)
+                        .padding(12.dp)
                 ) {
-                    Text(
-                        text = profile.studySceneLabel,
-                        color = GuardGreen,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
-                    )
-                    Text(
-                        text = profile.studySceneSubtitle,
-                        color = TextMuted,
-                        fontSize = 11.sp
-                    )
+                    Text(profile.studySceneLabel, color = GuardGreen, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text(profile.studySceneSubtitle, color = TextMuted, fontSize = 10.sp)
                 }
             }
         }
 
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            WhiteContinueButton("Start Focus (2 mins)", enabled = true, onClick = onStartFocus)
-            TextButton(onClick = onGoDashboard) {
-                Text("Go to Dashboard", color = TextMuted, fontSize = 13.sp)
+        Spacer(modifier = Modifier.height(16.dp))
+
+        if (uiState.isAuthBusy) {
+            CircularProgressIndicator(color = GuardGreen)
+        } else {
+            WhiteContinueButton(
+                text = if (uiState.authIsLoginTab) "Login & Start 2m Focus" else "Sign Up & Start 2m Focus",
+                enabled = true,
+                onClick = { onSubmitAuth(true) }
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            TextButton(onClick = { onSubmitAuth(false) }) {
+                Text(
+                    text = if (uiState.authIsLoginTab) "Login & Go to Dashboard" else "Sign Up & Go to Dashboard",
+                    color = GuardGreen,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp
+                )
+            }
+            if (!authRequired) {
+                TextButton(onClick = onGoGuest) {
+                    Text("Continue as Guest", color = TextMuted, fontSize = 12.sp)
+                }
             }
         }
     }
