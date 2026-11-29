@@ -1,0 +1,100 @@
+name: Cloud Apktool Unpack & Rebuild
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Action to run: unpack, unpack_and_decompile, or rebuild"
+        required: true
+        default: "unpack"
+        type: choice
+        options:
+          - unpack
+          - unpack_and_decompile
+          - rebuild
+      apk_url:
+        description: "Optional direct HTTPS URL of APK (if not using apk-work/input.apk)"
+        required: false
+        default: ""
+  push:
+    paths:
+      - 'apk-work/input.apk'
+      - 'apk-work/unpacked/**'
+
+permissions:
+  contents: read
+
+jobs:
+  apktool-job:
+    name: Cloud Apktool (${{ github.event.inputs.mode || 'auto' }})
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Download Apktool
+        run: |
+          mkdir -p tools
+          curl -fL -o tools/apktool.jar "https://github.com/iBotPeaches/Apktool/releases/download/v2.10.0/apktool_2.10.0.jar"
+          java -jar tools/apktool.jar --version
+
+      - name: Resolve Input APK (if unpacking)
+        if: ${{ (github.event.inputs.mode == 'unpack' || github.event.inputs.mode == 'unpack_and_decompile') || (github.event_name == 'push' && hashFiles('apk-work/input.apk') != '') }}
+        run: |
+          mkdir -p apk-work
+          if [ -n "${{ github.event.inputs.apk_url }}" ]; then
+            curl -fL -o apk-work/input.apk "${{ github.event.inputs.apk_url }}"
+          fi
+          ls -lh apk-work/input.apk
+
+      - name: Unpack APK with Apktool
+        if: ${{ (github.event.inputs.mode == 'unpack' || github.event.inputs.mode == 'unpack_and_decompile') || (github.event_name == 'push' && hashFiles('apk-work/input.apk') != '') }}
+        run: |
+          rm -rf apk-work/unpacked
+          java -jar tools/apktool.jar d -f apk-work/input.apk -o apk-work/unpacked
+          ls -la apk-work/unpacked
+
+      - name: Decompile Readable Source with JADX (optional)
+        if: ${{ github.event.inputs.mode == 'unpack_and_decompile' }}
+        run: |
+          curl -fL -o tools/jadx.zip "https://github.com/skylot/jadx/releases/download/v1.5.1/jadx-1.5.1.zip"
+          unzip -q tools/jadx.zip -d tools/jadx
+          rm -rf apk-work/jadx-src
+          tools/jadx/bin/jadx --no-res -d apk-work/jadx-src apk-work/input.apk || true
+
+      - name: Upload Unpacked Artifact
+        if: ${{ (github.event.inputs.mode == 'unpack' || github.event.inputs.mode == 'unpack_and_decompile') || (github.event_name == 'push' && hashFiles('apk-work/input.apk') != '') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: apktool-unpacked
+          path: apk-work/
+
+      - name: Rebuild, Zipalign & Sign Patched APK
+        if: ${{ github.event.inputs.mode == 'rebuild' || (github.event_name == 'push' && hashFiles('apk-work/unpacked/apktool.yml') != '') }}
+        run: |
+          java -jar tools/apktool.jar b apk-work/unpacked -o tools/unsigned.apk
+          ZIPALIGN=$(find "$ANDROID_HOME/build-tools" -name zipalign | sort -V | tail -n 1)
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+          "$ZIPALIGN" -p -f 4 tools/unsigned.apk tools/aligned.apk
+          "$APKSIGNER" sign \
+            --ks release.keystore \
+            --ks-pass pass:focusguard123 \
+            --key-pass pass:focusguard123 \
+            --out patched-release.apk \
+            tools/aligned.apk
+          ls -lh patched-release.apk
+
+      - name: Upload Rebuilt Signed APK
+        if: ${{ github.event.inputs.mode == 'rebuild' || (github.event_name == 'push' && hashFiles('apk-work/unpacked/apktool.yml') != '') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: apktool-rebuilt-apk
+          path: patched-release.apk
+          if-no-files-found: error
